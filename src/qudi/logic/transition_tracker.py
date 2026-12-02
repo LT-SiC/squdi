@@ -528,6 +528,69 @@ class RabiParametersStatic:
         if len(kwargs) == 0:
             plt.show()
 
+class RegisterRabiParameters:
+    tnf = 1
+
+    def __init__(self, pi2_amp, pi2_dur, transition_name=None):
+        self.pi2_amp = float(pi2_amp)
+        self.pi2_dur = float(pi2_dur)
+        if (not np.isfinite(self.pi2_amp) or self.pi2_amp <= 0
+                or not np.isfinite(self.pi2_dur) or self.pi2_dur <= 0):
+            raise ValueError(
+                'Register pi2_amp and pi2_dur must be finite positive values.'
+            )
+        self.transition_name = transition_name
+        self.phi = 0.0
+        self.phi_dict = {self.pi2_amp: self.phi}
+        self._pi2_omega = 0.25 / self.pi2_dur
+
+    def _drive_parameters(self, tni=None, **kwargs):
+        if tni is not None and np.asarray(tni).size > self.tnf:
+            raise ValueError('Register pulse calibration supports one transition.')
+        if len(kwargs) != 1:
+            raise ValueError('Exactly one drive parameter must be specified.')
+
+        key, value = next(iter(kwargs.items()))
+        if key not in ('amplitude', 'omega', 'period', 'pi', 'pi2'):
+            raise ValueError("Drive parameter must be one of 'amplitude', 'omega', 'period', 'pi', or 'pi2'.")
+        value = np.asarray(value, dtype=float)
+        if not np.all(np.isfinite(value)):
+            raise ValueError('Drive parameter values must be finite.')
+
+        if key == 'amplitude':
+            amplitude = value
+            omega = self._pi2_omega * amplitude / self.pi2_amp
+        else:
+            if np.any(value <= 0):
+                raise ValueError('Drive parameter values must be positive.')
+            if key == 'omega':
+                omega = value
+            elif key == 'period':
+                omega = 1.0 / value
+            elif key == 'pi':
+                omega = 0.5 / value
+            else:
+                omega = 0.25 / value
+            amplitude = self.pi2_amp * omega / self._pi2_omega
+
+        return amplitude, omega
+
+    def amplitude(self, tni=None, **kwargs):
+        return self._drive_parameters(tni=tni, **kwargs)[0]
+
+    def omega(self, tni=None, **kwargs):
+        return self._drive_parameters(tni=tni, **kwargs)[1]
+
+    def period(self, **kwargs):
+        return 1.0 / self.omega(**kwargs)
+
+    def pi(self, **kwargs):
+        return 0.5 / self.omega(**kwargs)
+
+    def pi2(self, **kwargs):
+        return 0.25 / self.omega(**kwargs)
+
+
 class RabiParametersSingle(object):
     def __init__(self, rp, tni=None, **kwargs):
         self.rp = rp #rabi parameters
@@ -633,7 +696,9 @@ class Transition:
         self.ms_state = float(ms[2:])
         if '14n' in self.nuc:
             self.spin_type = '14n'
-        elif '29si' in self.nuc:
+        elif '15n' in self.nuc:
+            self.spin_type = '15n'
+        elif 'si' in self.nuc:
             self.spin_type = '29si'
         else:
             self.spin_type = '13c'
@@ -1427,11 +1492,31 @@ class TauOptimizer: #for DDRF tau
 
 
 class TransitionTracker(LogicBase):
+    '''
+    Example config:
+        transitiontrackerlogic:
+                module.Class: 'transition_tracker.TransitionTracker'
+                connect:
+                    mcas_dict_holder: 'mcas_dict_holder'
+                    # rabi_logic: 'rabilogic'
+                    # odmr_logic: 'odmrlogic'
+                    # ple_logic: 'laserscannerlogic'
+                    # powerstabilization_logic: 'powerstabilizationlogic'
+                options:
+                    spin_number: 1.5
+                    current_spins: '29si' # '29si5,13c21' # needs to have a "hf_*.txt" file in transition_tracker_log
+                    e_gate_dur: 0.128 # µs
+            
+        The strongly coupled spins (14n, 15n or the 5MHz Si for the NV have different label conventions)
+        They are just indicated by their spin name in the config, and the code will automatically add them to the list of spins to track.
+        Weakly coupled spins have a name either 13c50 (by their hyperfine coupling) 
+        or si3 (by their name of the register).
+    '''
     _spin_number = ConfigOption('spin_number', 1.5)
     _current_spins = ConfigOption('current_spins', default = '')
     _e_gate_dur = ConfigOption('e_gate_dur', default = 0.128)
     c13_list = []#'13c5']#['13c414', '13c90', '13c13', '13c6', '13c-5', '13c-6']
-    si29_list = [] ######          THIS MUST BE LOWERCASE !!!!!!!!!!!!!!!!!!!!!!!!
+    si29_list = [] # THIS MUST BE LOWERCASE !!!!!!!!!!!!!!!!!!!!!!!!
     transitions = misc.ret_property_array_like_typ('transitions', Transition)
     
     mcas_dict_holder         = Connector(interface ='McasDictHolderInterface', optional = True) # This is only needed to check the AWG output amplitude
@@ -1481,8 +1566,7 @@ class TransitionTracker(LogicBase):
 
         # self.xyz = pi3d.get_last_values_from_file('xyz')
         self.current_local_oscillator_freq = 0. # get_last_value_from_file('current_local_oscillator_freq') #also not using it.
-        self.e_transitions = np.arange(-1*self._spin_number,self._spin_number+1,1)
-        self.e_transitions = [str(spin_state) if spin_state < 0 else "+" + str(spin_state) for spin_state in self.e_transitions]
+        self.e_transitions = self._electron_transition_names(self._spin_number)
         self.transition_name_list = [self.e_transitions] + [['+0.5', '-0.5']] * (len(self.c13_list)+len(self.si29_list))
         self.states_list = [range(len(i)) for i in self.transition_name_list]
         self.spin_name_list = ['e'] + self.c13_list + self.si29_list
@@ -1504,16 +1588,25 @@ class TransitionTracker(LogicBase):
     def on_deactivate(self):
         pass
 
+    @staticmethod
+    def _electron_transition_names(spin_number):
+        electron_states = np.arange(spin_number, -spin_number - 1, -1)
+        return [
+            str(spin_state) if spin_state < 0 else "+" + str(spin_state)
+            for spin_state in electron_states
+        ]
+
     def load_current_spin(self):
         #File = TT_LOG_DIR+"\current_n_spins.csv"
         #spins= np.loadtxt(File,dtype=str).tolist()
         if len(self._current_spins)>0:
             for spin in self._current_spins.split(','):
-                spin=str(spin)
+                spin=str(spin).strip()
                 if "si" in spin.lower():
                     self.si29_list.append(spin.lower())
                 else:
                     self.c13_list.append(spin.lower())
+                # todo: one could also add the nitrogen spins here which are currently handled differently.
                 self.strong_spins_list.append(spin.replace("si","Si").replace("c","C"))
 
 
@@ -1770,26 +1863,132 @@ class TransitionTracker(LogicBase):
                 filename='qp_14n.dat',
                 full_path=os.path.join(self.log_folder, 'qp_14n.dat')
             )[0],
-            'Si1': 0.0,
+            '29si': 0.0,
         }
         self.hf_para_n = {'14n': get_last_values_from_file(filename='hf_14n.dat',
                                                            full_path=os.path.join(self.log_folder,'hf_14n.dat'))[0]
                           }#r"{}\hf_14n.dat".format(self.log_folder))[0]}
         self.hf_perp_n = {'14n': get_last_values_from_file(filename='hf_perp_14n.dat', full_path=os.path.join(self.log_folder,'hf_perp_14n.dat'))[0]}#r"{}\hf_perp_14n.dat".format(self.log_folder))[0]}
-        for key in self.c13_list:
-            print(key)
-        for key in self.si29_list:
-            print(key)
-        self.hf_para_n.update(dict([(key, 
-                                     get_last_values_from_file(filename='hf_{}.dat'.format(key),
-                                                               full_path=os.path.join(
-                                                                   self.log_folder,'hf_{}.dat'.format(key)))[0]
-                                                                   ) for key in self.c13_list+self.si29_list]))
-        self.hf_perp_n.update(dict([(key, 
-                                     get_last_values_from_file(filename='hf_perp_{}.dat'.format(key),
-                                                               full_path=os.path.join(
-                                                                   self.log_folder,'hf_perp_{}.dat'.format(key)))[0]
-                                                                   ) for key in self.c13_list+self.si29_list]))
+        for key in self.c13_list + self.si29_list:
+            if key == '29si':
+                self.hf_para_n[key] = get_last_values_from_file(
+                    filename='hf_{}.dat'.format(key),
+                    full_path=os.path.join(self.log_folder, 'hf_{}.dat'.format(key)),
+                )[0]
+                self.hf_perp_n[key] = get_last_values_from_file(
+                    filename='hf_perp_{}.dat'.format(key),
+                    full_path=os.path.join(self.log_folder, 'hf_perp_{}.dat'.format(key)),
+                )[0]
+            else:
+                couplings = self._registered_hyperfine_parameters(key)
+                self.hf_para_n[key] = couplings['Azz']
+                self.hf_perp_n[key] = couplings['Aperp']
+
+    @staticmethod
+    def _register_spin_name(spin_name):
+        name = str(spin_name).strip().lower()
+        if name.startswith('29si'):
+            return 'Si' + name[4:]
+        if name.startswith('13c'):
+            return 'C' + name[3:]
+        if name.startswith('si'):
+            return 'Si' + name[2:]
+        if name.startswith('c'):
+            return 'C' + name[1:]
+        return name
+
+    @staticmethod
+    def _register_value(rows, column, spin_name, subspace=None):
+        if column not in rows.columns:
+            raise ValueError(
+                "Register is missing '{}' for spin '{}'{}.".format(
+                    column,
+                    spin_name,
+                    " in subspace '{}'".format(subspace) if subspace is not None else '',
+                )
+            )
+        values = pd.to_numeric(rows[column], errors='coerce').to_numpy(dtype=float)
+        values = values[np.isfinite(values)]
+        if values.size == 0:
+            raise ValueError(
+                "Register has no numeric '{}' for spin '{}'{}.".format(
+                    column,
+                    spin_name,
+                    " in subspace '{}'".format(subspace) if subspace is not None else '',
+                )
+            )
+        unique_values = np.unique(values)
+        if unique_values.size != 1:
+            raise ValueError(
+                "Register has inconsistent '{}' values for spin '{}'{}.".format(
+                    column,
+                    spin_name,
+                    " in subspace '{}'".format(subspace) if subspace is not None else '',
+                )
+            )
+        return float(unique_values[0])
+
+    def _register_rows(self, spin_name, subspace=None):
+        register_df = getattr(getattr(self, 'register', None), 'df', None)
+        if register_df is None or 'spin_name' not in register_df.columns:
+            raise ValueError('The transition register has no spin_name data.')
+
+        register_name = self._register_spin_name(spin_name)
+        rows = register_df[
+            register_df['spin_name'].astype(str).str.strip().str.lower()
+            == register_name.lower()
+        ]
+        if subspace is not None:
+            if 'subspace' not in rows.columns:
+                raise ValueError('The transition register has no subspace data.')
+            rows = rows[
+                rows['subspace'].astype(str).str.strip() == str(subspace)
+            ]
+        if rows.empty:
+            location = (
+                " in subspace '{}'".format(subspace)
+                if subspace is not None else ''
+            )
+            raise ValueError(
+                "No register rows found for spin '{}'{}.".format(
+                    register_name, location
+                )
+            )
+        return rows
+
+    def _registered_hyperfine_parameters(self, spin_name):
+        rows = self._register_rows(spin_name)
+        return {
+            column: self._register_value(rows, column, spin_name)
+            for column in ('Azz', 'Aperp')
+        }
+
+    @staticmethod
+    def _register_subspace(ms_state):
+        twice_ms = int(round(2 * ms_state))
+        if twice_ms % 2 == 0:
+            return str(twice_ms // 2)
+        return '{}/2'.format(twice_ms)
+
+    def _registered_rabi_parameters(self, name):
+        transition = self.transition(name)
+        if transition is None:
+            return None
+
+        spin_name = self._register_spin_name(transition.nuc)
+        subspace = self._register_subspace(transition.ms_state)
+        rows = self._register_rows(spin_name, subspace=subspace)
+        pi2_amp = self._register_value(
+            rows, 'pi2_amp', spin_name, subspace=subspace
+        )
+        pi2_dur = self._register_value(
+            rows, 'pi2_dur', spin_name, subspace=subspace
+        )
+        return RegisterRabiParameters(
+            pi2_amp=pi2_amp,
+            pi2_dur=pi2_dur,
+            transition_name=transition.name,
+        )
 
     @staticmethod
     def _create_spin_hamiltonian(magnet_field, spin_number, zero_field_splitting,
@@ -1802,6 +2001,17 @@ class TransitionTracker(LogicBase):
             qp=quadrupole_couplings,
         )
 
+    @staticmethod
+    def _spin_hyperfine_tensor(spin_name, hf_zz, hf_transverse):
+        hft = np.zeros((3, 3))
+        hft[2, 2] = hf_zz
+        if spin_name == '29si': # use Axx in case of 29Si
+            hft[0, 0] = hf_transverse
+            hft[1, 1] = hf_transverse
+        else: # use Azx for weakly coupled spins
+            hft[2, 0] = hf_transverse
+        return np.matrix(hft)
+
     def set_h_diag(self):
         self.nvham = self._create_spin_hamiltonian(
             magnet_field={'z': self.current_magnetic_field},
@@ -1811,12 +2021,23 @@ class TransitionTracker(LogicBase):
             quadrupole_couplings=self.qp,
         )
         for c13 in self.c13_list:
-            self.nvham.add_spin(np.matrix(np.diag([self.hf_perp_n[c13], self.hf_perp_n[c13], self.hf_para_n[c13]])), 
-                                self.nvham.h_13c(), [0, 1])
+            self.nvham.add_spin(
+                hft=self._spin_hyperfine_tensor(
+                    spin_name=c13,
+                    hf_zz=self.hf_para_n[c13],
+                    hf_transverse=self.hf_perp_n[c13],
+                ),
+                h_ns=self.nvham.h_13c(),
+                nslvl_l=[0, 1],
+            )
 
         for si29 in self.si29_list:
             self.nvham.add_spin(
-                hft=np.matrix(np.diag([self.hf_perp_n[si29], self.hf_perp_n[si29], self.hf_para_n[si29]])),
+                hft=self._spin_hyperfine_tensor(
+                    spin_name=si29,
+                    hf_zz=self.hf_para_n[si29],
+                    hf_transverse=self.hf_perp_n[si29],
+                ),
                 h_ns=self.nvham.h_29si(),
                 nslvl_l=[0, 1])
 
@@ -1852,13 +2073,6 @@ class TransitionTracker(LogicBase):
                 if len(f.split('.')) > 2:
                     raise Exception('Error: floating point values or any other reason to have points in the filename other than for the file extension may not a good idea. {}'.format(f))
                 self.rabi_parameters[f.split('.')[0]] = RabiParametersStatic(filepath=os.path.join(self.log_folder, f), transition_name='e_rabi')
-        for t in self.transitions:
-            if any([n in t.name for n in ['13c13', '13c6', '13c-5', '13c-6']]) and not 'ms0' in t.name:
-                t_name = "13c ms0"
-            else:
-                t_name = t.name
-            self.rabi_parameters[t.name] = RabiParametersStatic(filepath=os.path.join(self.log_folder, "{}_rabi.dat".format(t_name)), transition_name=t.name)
-
     def plot_rabi_parameters(self):
         idx = 0
         c13ms0_shown=False
@@ -2245,6 +2459,12 @@ class TransitionTracker(LogicBase):
 
     def get_rabi_parameter(self, name, **kwargs):
         name = self.correct_transition_name(name)
+        register_rabi = self._registered_rabi_parameters(name)
+        if register_rabi is not None:
+            if not kwargs:
+                return register_rabi
+            return RabiParametersSingle(rp=register_rabi, **kwargs)
+
         # Javid added this to make sure we don't use wrong transition with old scripts
         # Or another bad case - one used old calibration sript, so that everything ws saved in wrong file
         if name =='e_rabi_ou350deg-90':
@@ -2265,17 +2485,21 @@ class TransitionTracker(LogicBase):
         return RabiParametersSingle(rp=self.rabi_parameters[name], tni=tni, **kwargs)
 
     def rp(self, name, **kwargs):
-        if len(kwargs) == 0:
-            return self.rabi_parameters[name]
-        elif (len(kwargs) == 1 and 'mixer_deg' in kwargs):
+        if len(kwargs) == 1 and 'mixer_deg' in kwargs:
             return self.rabi_parameters['e_rabi_ou{:.0f}deg{}'.format(
                 1000*self._awg.mcas_dict.awgs['2g'].ch[1].output_amplitude,
                 kwargs['mixer_deg'])]
-        else:
-            return self.get_rabi_parameter(name, **kwargs)
+        if len(kwargs) == 0:
+            register_rabi = self._registered_rabi_parameters(name)
+            if register_rabi is not None:
+                return register_rabi
+            return self.rabi_parameters[name]
+        return self.get_rabi_parameter(name, **kwargs)
         
     def RP(self,name,**kwargs):
         rp=self.rp(name,**kwargs)
+        if isinstance(rp, RegisterRabiParameters):
+            rp = RabiParametersSingle(rp=rp, amp=rp.pi2_amp)
         wrapped=RPWrapper(rp)
         return wrapped
 
