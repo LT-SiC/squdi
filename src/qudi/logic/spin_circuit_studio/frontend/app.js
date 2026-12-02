@@ -1,4 +1,4 @@
-/* Spin Circuit Studio v0.3.3 — dependency-free editor, no laboratory hardware calls. */
+/* SiC Circuit Studio v0.3.3 — dependency-free editor, no laboratory hardware calls. */
 'use strict';
 const $ = id => document.getElementById(id);
 const PI = Math.PI;
@@ -322,7 +322,7 @@ async function compile(action){
  const payload=await res.json();if(seq!==exportSeq)return;
  if(!res.ok){outputCode='';out.classList.add('error');out.textContent=payload.error||'Export unavailable';}
  else{outputCode=payload.code;out.innerHTML=highlightCode(payload.code,fmt);}
- $('send-to-setup').disabled=fmt!=='qasm'||typeof payload.code!=='string'||!payload.code.trim();
+ $('send-to-setup').disabled=!res.ok||!['qasm','qiskit'].includes(fmt)||typeof payload.code!=='string'||!payload.code.trim();
  if(!$('page-measurement').classList.contains('hidden'))refreshMeasurementCode();
  $('export-note').textContent=fmt==='mcas'?'Legacy NV three-spin mapping only. This is not a SiC/squdi driver.':fmt==='qiskit'?'Qiskit Python source; requires Qiskit to execute. No hardware control.':'DDRF is decomposed into standard gates for OpenQASM 2.0.';
  }catch(error){if(seq!==exportSeq)return;outputCode='';out.classList.add('error');out.textContent=`Server unavailable: ${error.message}`;}
@@ -387,7 +387,7 @@ function init(){
  });
  $('format').addEventListener('change',compile);$('pulse-envelope').addEventListener('change',renderPulsePreview);$('pulse-panel').addEventListener('toggle',()=>{if($('pulse-panel').open)renderPulsePreview();});
  window.addEventListener('resize',()=>{if(!$('page-editor').classList.contains('hidden'))render();});
- $('send-to-setup').onclick=()=>{$('format').value='qasm';compile('setup');};
+ $('send-to-setup').onclick=()=>compile('setup');
  $('copy').onclick=async()=>{if(!outputCode){message('Nothing to copy.');return;}try{await navigator.clipboard.writeText(outputCode);message('Code copied');}catch{message('Clipboard unavailable. Select text in export panel and copy manually.');}};
  $('save').onclick=()=>{const clean={...circuit,gates:circuit.gates.map(({id,...g})=>g)};
   const blob=new Blob([JSON.stringify(clean,null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='sic-circuit.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);message('JSON saved');};

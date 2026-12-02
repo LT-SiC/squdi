@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+from fileinput import filename
 import threading
 
 from PySide6 import QtCore
@@ -14,6 +15,7 @@ from qudi.core.statusvariable import StatusVar
 from .backend.circuit import normalize, qasm2
 from .http_server import create_server
 
+from qudi.logic.compiler_mcas_qiskit.compiler_qiskit_mcas import *
 
 class SpinCircuitStudioLogic(LogicBase):
     # TODO: How to handle multiple clients? Currently, the last client to export a circuit will overwrite the previous one. Should we maintain a list of clients and their circuits, or just the last one?
@@ -27,6 +29,7 @@ class SpinCircuitStudioLogic(LogicBase):
     openqasm_code = StatusVar(name="openqasm_code", default="")
 
     sigOpenQasmUpdated = QtCore.Signal(str, dict)
+    sigSetupExported = QtCore.Signal(str, str)
 
     def __init__(self, qudi_main_weakref, name, config=None, callbacks=None, **kwargs):
         super().__init__(
@@ -43,7 +46,7 @@ class SpinCircuitStudioLogic(LogicBase):
         self._server = create_server(
             port=self._port,
             on_qasm_export=self._record_qasm,
-            on_setup_export=self._log_setup_qasm,
+            on_setup_export=self._handle_setup_export,
         )
         self._server_thread = threading.Thread(
             target=self._server.serve_forever,
@@ -86,9 +89,19 @@ class SpinCircuitStudioLogic(LogicBase):
             self.openqasm_code = code
         self.sigOpenQasmUpdated.emit(code, copy.deepcopy(normalized))
 
+    def _handle_setup_export(self, code: str, code_format: str) -> None:
+        self.log.info("%s", code)
+        print(code_format)
+        print(code)
+        self.sigSetupExported.emit(code, code_format)
+
     def _log_setup_qasm(self, code: str) -> None:
         print("%s", code)
         self.log.info("%s", code)
+        username = 'default_user' # TODO: get username from server or from the client
+        mcas_file_path = 'C:/Users/ehess/OneDrive/Dokumente/Software/squdi/src/qudi/notebooks/UserScripts/web_interface' # hardcoded for test reasons
+        file_name = construct_full_mcas_file(code, username, mcas_file_path) # qc, username, desired_file_path
+        print(file_name)
         # TODO: translate QASM code to mcas readable format.
         # TODO: write code to a file in the Qudi log directory, e.g. "setup.qasm" or "setup_<timestamp>.qasm"
         # TODO: let queuelogic know that a new setup.qasm is available, so it can be used for the next run
