@@ -289,6 +289,227 @@ class NVHam:
         return self.h_nv
 
 
+class SpinHam(NVHam):
+    """
+    Hamiltonian for a configurable central spin coupled to nuclear spins.
+
+    Frequencies are in MHz and magnetic fields are in Tesla. ``electron_levels``
+    contains central-spin projections (m_s), including half-integer values;
+    ``nuclear_levels`` contains basis indices in the usual descending-m_I
+    ordering. Hyperfine tensors use the ``[x, y, z]`` convention, with
+    ``hf_perp_n`` for x/y and ``hf_para_n`` for z. Their values are measured
+    couplings in MHz, not position-derived dipolar estimates.
+
+    By default, the zero-field splitting is 2870 MHz for S=1 (NV), 35 MHz for
+    S=3/2 (V2), and zero for S=1/2. Supply ``D`` to override or track it.
+
+    Example: a V2 center with a Si1 nuclear spin::
+
+        ham = SpinHam(
+            magnet_field={'z': 0.5, 'y': 0.0001},
+            electron_spin=1.5,
+            electron_levels=[1.5, 0.5],
+            n_type='Si1',
+            nuclear_levels=[0, 1],
+        )
+        evals, evecs = ham.h_nv.eigenstates()
+    """
+
+    _NUCLEAR_ALIASES = {
+        '14n': '14n',
+        'n14': '14n',
+        '15n': '15n',
+        'n15': '15n',
+        'si1': '29si',
+        '29si': '29si',
+    }
+    _ZFS_DEFAULTS = {0.5: 0.0, 1.0: 2870.0, 1.5: 35.0}
+
+    def __init__(self, magnet_field=None, n_type=None, electron_spin=1,
+                 electron_levels=None, nuclear_levels=None, D=None,
+                 gamma=None, qp=None, hf_para_n=None, hf_perp_n=None):
+        try:
+            electron_spin = float(electron_spin)
+        except (TypeError, ValueError):
+            raise ValueError('electron_spin must be a positive integer or half-integer.')
+        if (not np.isfinite(electron_spin) or electron_spin < 0.5
+                or not np.isclose(2 * electron_spin, round(2 * electron_spin))):
+            raise ValueError('electron_spin must be a positive integer or half-integer.')
+        self.electron_spin = electron_spin
+
+        if D is None:
+            if electron_spin not in self._ZFS_DEFAULTS:
+                raise ValueError(
+                    'D must be specified for electron_spin={}.'.format(electron_spin)
+                )
+            D = self._ZFS_DEFAULTS[electron_spin]
+        try:
+            self.D = float(D)
+        except (TypeError, ValueError):
+            raise ValueError('D must be a finite frequency in MHz.')
+        if not np.isfinite(self.D):
+            raise ValueError('D must be a finite frequency in MHz.')
+
+        self.j = {
+            'e': self.electron_spin,
+            '14n': 1.0,
+            '15n': 0.5,
+            '29si': 0.5,
+            '13c': 0.5,
+        }
+        self._gamma = dict(globals()['gamma'])
+        self._qp = {'14n': -4.945745, '15n': 0.0, '29si': 0.0, '13c': 0.0}
+        self._hf_para_n = {'14n': -2.165, '15n': 3.03, '29si': -4.8118, '13c': 0.0}
+        self._hf_perp_n = {'14n': -2.7, '15n': 3.65, '29si': 4.25, '13c': 0.0}
+        self._update_species_values(self._gamma, gamma)
+        self._update_species_values(self._qp, qp)
+        self._update_species_values(self._hf_para_n, hf_para_n)
+        self._update_species_values(self._hf_perp_n, hf_perp_n)
+
+        self.n_type = n_type
+        if magnet_field is None or magnet_field == {}:
+            magnet_field = {'x': 0.0, 'y': 0.0, 'z': 0.0}
+        self.magnet_field_cart = coordinates.Coord().coord(magnet_field, 'cart')
+        self.electron_levels = self._validate_electron_levels(electron_levels)
+        self.nuclear_levels = self._validate_nuclear_levels(nuclear_levels)
+        self.dims = [int(2 * self.electron_spin + 1)]
+        self.set_h_nv()
+
+    @classmethod
+    def _canonical_n_type(cls, n_type):
+        if n_type is None:
+            return None
+        if not isinstance(n_type, str) or n_type.lower() not in cls._NUCLEAR_ALIASES:
+            raise ValueError("n_type must be 'n14', 'n15', 'Si1', or None.")
+        return cls._NUCLEAR_ALIASES[n_type.lower()]
+
+    @classmethod
+    def _update_species_values(cls, target, values):
+        if values is None:
+            return
+        if not isinstance(values, dict):
+            raise TypeError('Nuclear parameter overrides must be dictionaries.')
+        for key, value in values.items():
+            if isinstance(key, str) and key.lower() in ('e', '13c'):
+                canonical_key = key.lower()
+            else:
+                canonical_key = cls._canonical_n_type(key)
+            if canonical_key is None:
+                raise ValueError('None is not a parameter dictionary key.')
+            target[canonical_key] = value
+
+    @property
+    def n_type(self):
+        return self._n_type
+
+    @n_type.setter
+    def n_type(self, value):
+        self._nuclear_species = self._canonical_n_type(value)
+        self._n_type = value
+
+    def _validate_electron_levels(self, levels):
+        full_levels = [
+            self.electron_spin - index
+            for index in range(int(2 * self.electron_spin + 1))
+        ]
+        if levels is None:
+            selected = full_levels
+        else:
+            try:
+                selected = [float(level) for level in levels]
+            except (TypeError, ValueError):
+                raise ValueError('electron_levels must contain valid m_s projections.')
+            if not selected:
+                raise ValueError('At least one electron state must be selected.')
+        indices = []
+        for level in selected:
+            if not np.isfinite(level):
+                raise ValueError('electron_levels must contain finite m_s projections.')
+            index = int(round(self.electron_spin - level))
+            if (not np.isclose(self.electron_spin - level, index)
+                    or index < 0 or index >= len(full_levels)):
+                raise ValueError(
+                    'Invalid m_s={} for electron_spin={}.'.format(level, self.electron_spin)
+                )
+            indices.append(index)
+        if len(set(indices)) != len(indices):
+            raise ValueError('electron_levels must not contain duplicate projections.')
+        self._electron_level_indices = indices
+        return selected
+
+    def _validate_nuclear_levels(self, levels):
+        if self._nuclear_species is None:
+            if levels is not None:
+                try:
+                    selected = list(levels)
+                except TypeError:
+                    raise ValueError('nuclear_levels must be a sequence of basis indices.')
+                if selected:
+                    raise ValueError('nuclear_levels requires a non-None n_type.')
+            return []
+        dimension = int(2 * self.j[self._nuclear_species] + 1)
+        selected = list(range(dimension)) if levels is None else list(levels)
+        indices = []
+        for level in selected:
+            try:
+                index = int(level)
+            except (TypeError, ValueError):
+                raise ValueError('nuclear_levels must contain basis indices.')
+            if index != level or index < 0 or index >= dimension:
+                raise ValueError(
+                    'Invalid nuclear basis index {}; expected 0 through {}.'.format(
+                        level, dimension - 1
+                    )
+                )
+            indices.append(index)
+        if not indices:
+            raise ValueError('At least one nuclear state must be selected.')
+        if len(set(indices)) != len(indices):
+            raise ValueError('nuclear_levels must not contain duplicate indices.')
+        return indices
+
+    def h_electron(self):
+        """Return the full central-spin Hamiltonian in MHz."""
+        self.h_ezfs = self.D * jmat(self.electron_spin, 'z') ** 2
+        self.h_eze = self.calc_zeeman(self.gamma['e'], self.electron_spin)
+        self.h_e = self.h_ezfs + self.h_eze
+        return self.h_e
+
+    def h_nuclear(self):
+        """Return the selected species' full nuclear Hamiltonian in MHz."""
+        if self._nuclear_species is None:
+            raise ValueError('h_nuclear requires a non-None n_type.')
+        spin = self.j[self._nuclear_species]
+        self.h_nqp = self.qp[self._nuclear_species] * jmat(spin, 'z') ** 2
+        self.h_nze = self.calc_zeeman(self.gamma[self._nuclear_species], spin)
+        self.h_n = self.h_nqp + self.h_nze
+        return self.h_n
+
+    def hft_nuclear(self):
+        """Return the measured diagonal hyperfine tensor for the selected nucleus."""
+        if self._nuclear_species is None:
+            raise ValueError('hft_nuclear requires a non-None n_type.')
+        key = self._nuclear_species
+        return np.diag([
+            self.hf_perp_n[key],
+            self.hf_perp_n[key],
+            self.hf_para_n[key],
+        ])
+
+    def set_h_nv(self):
+        """Build the central-spin Hamiltonian and optional configured nucleus."""
+        self.spins = np.array([self.electron_spin])
+        self.spin_levels = [self._electron_level_indices]
+        self.h_nv = extract_states(self.h_electron(), self._electron_level_indices)
+        if self._nuclear_species is not None:
+            self.add_spin(
+                hft=self.hft_nuclear(),
+                h_ns=self.h_nuclear(),
+                nslvl_l=self.nuclear_levels,
+            )
+        return self.h_nv
+
+
 if __name__ == '__main__':
     e = Eigenvector(dims=[2, 3])
     B_list = np.linspace(0.1, 0.105, 50)
