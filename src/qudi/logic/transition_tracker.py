@@ -8,7 +8,7 @@ import shutil
 import qudi.logic.misc as misc
 from numbers import Number
 import scipy.interpolate
-from qudi.logic.qudip_enhanced.nv_hamilton import NVHam
+from qudi.logic.qudip_enhanced.nv_hamilton import SpinHam
 from qudi.logic.qudip_enhanced.nv_hamilton import gamma
 from qudi.logic.qudip_enhanced import sort_eigenvalues_standard_basis
 from qudi.logic.qudip_enhanced.analyze import flipped_spin_numbers, single_quantum_transitions_non_hf_spins, get_transition_frequency
@@ -631,7 +631,12 @@ class Transition:
         name = TransitionTracker.correct_transition_name(self.name)
         self.nuc, ms = name.split(' ')
         self.ms_state = float(ms[2:])
-        self.spin_type = '14n' if '14n' in self.nuc else '13c' # FIXME should be 29si, how to properly handle di-atomic bath?
+        if '14n' in self.nuc:
+            self.spin_type = '14n'
+        elif '29si' in self.nuc:
+            self.spin_type = '29si'
+        else:
+            self.spin_type = '13c'
         if self.spin_type == '14n':
             self.start_angular_momentum, self.end_angular_momentum = sorted([0, int(self.nuc[-2:])])
         else:
@@ -1760,7 +1765,13 @@ class TransitionTracker(LogicBase):
         
         # 14N is just an example. 
         self.g_factors['14n'] = get_last_values_from_file(filename='gamma_14n.dat', full_path=os.path.join(self.log_folder,'gamma_14n.dat'))[0]#r"{}\gamma_14n.dat".format(self.log_folder))[0]
-        self.qp = {'14n': get_last_values_from_file(filename='qp_14n.dat', full_path=os.path.join(self.log_folder,'qp_14n.dat'))[0]}#r"{}\qp_14n.dat".format(self.log_folder))[0]}
+        self.qp = {
+            '14n': get_last_values_from_file(
+                filename='qp_14n.dat',
+                full_path=os.path.join(self.log_folder, 'qp_14n.dat')
+            )[0],
+            'Si1': 0.0,
+        }
         self.hf_para_n = {'14n': get_last_values_from_file(filename='hf_14n.dat',
                                                            full_path=os.path.join(self.log_folder,'hf_14n.dat'))[0]
                           }#r"{}\hf_14n.dat".format(self.log_folder))[0]}
@@ -1780,14 +1791,25 @@ class TransitionTracker(LogicBase):
                                                                    self.log_folder,'hf_perp_{}.dat'.format(key)))[0]
                                                                    ) for key in self.c13_list+self.si29_list]))
 
+    @staticmethod
+    def _create_spin_hamiltonian(magnet_field, spin_number, zero_field_splitting,
+                                 gamma_factors, quadrupole_couplings):
+        return SpinHam(
+            magnet_field=magnet_field,
+            electron_spin=spin_number,
+            D=zero_field_splitting,
+            gamma=gamma_factors,
+            qp=quadrupole_couplings,
+        )
+
     def set_h_diag(self):
-        self.nvham = NVHam(magnet_field={'z': self.current_magnetic_field},
-                           n_type=None, nitrogen_levels=[],
-                           electron_levels=[0,1,2,3],
-                        #    electron_levels=range(len(self.e_transitions)),
-                           gamma=self.g_factors,
-                           qp=self.qp, hf_para_n=self.hf_para_n,
-                           hf_perp_n=self.hf_perp_n)
+        self.nvham = self._create_spin_hamiltonian(
+            magnet_field={'z': self.current_magnetic_field},
+            spin_number=self._spin_number,
+            zero_field_splitting=self.zero_field_splitting,
+            gamma_factors=self.g_factors,
+            quadrupole_couplings=self.qp,
+        )
         for c13 in self.c13_list:
             self.nvham.add_spin(np.matrix(np.diag([self.hf_perp_n[c13], self.hf_perp_n[c13], self.hf_para_n[c13]])), 
                                 self.nvham.h_13c(), [0, 1])
@@ -1805,11 +1827,13 @@ class TransitionTracker(LogicBase):
     def load_transitions(self):
         self.transitions = [] # nuclear transitions
         for key, val in self.ntd.items():
+            # Transition tuples advance a basis index (m -> m-1); tracker
+            # frequencies use increasing m, so reverse E(target) - E(source).
             self.transitions.append(
                 Transition(
                     parent=self,
                     name=key,
-                    current_frequency=-get_transition_frequency(h_diag=self.h_diag, dims=self.nvham.dims, transition=val) # FIXME why is the negative sign needed?
+                    current_frequency=-get_transition_frequency(h_diag=self.h_diag, dims=self.nvham.dims, transition=val)
                 )
             )
 

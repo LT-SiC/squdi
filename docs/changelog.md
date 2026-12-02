@@ -15,6 +15,7 @@ docstrings.
 
 ### New Features
 - Added a general `SpinHam` Hamiltonian for configurable central spins and measured nuclear hyperfine couplings.
+- Updated `TransitionTracker` to build its diagonal Hamiltonian with `SpinHam`; the Si1 quadrupole coupling is zero.
 - Added the hardware-free SiC Circuit Studio logic module with loopback-only browser hosting, OpenQASM status and signal access, a dummy config, and tests.
 - New `qudi.interface.data_instream_interface.SampleTiming` Enum added to `DataInStreamInterface` 
 constraints to allow non-uniform sampling mode.
