@@ -4,6 +4,7 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 import sys
+import tempfile
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -17,6 +18,7 @@ from qutip import jmat
 from qudi.logic.qudip_enhanced.nv_hamilton import NVHam, SpinHam, gamma
 from qudi.logic.qudip_enhanced.analyze import get_transition_frequency
 from qudi.logic.transition_tracker import (
+    GateParameters,
     RegisterRabiParameters,
     Transition,
     TransitionTracker,
@@ -316,6 +318,269 @@ class SpinHamTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "no numeric 'pi2_amp'"):
             tracker.rp('si3 ms-1.5')
+
+    def test_tracker_returns_parameters_for_supported_nuclear_gates(self):
+        tracker = TransitionTracker.__new__(TransitionTracker)
+        tracker.transitions = [
+            Transition(
+                name='29si5 ms-1.5',
+                parent=SimpleNamespace(_spin_number=1.5),
+                current_frequency=8.125,
+            )
+        ]
+        tracker.register = SimpleNamespace(
+            df=pd.DataFrame(
+                [
+                    {
+                        'spin_name': 'Si5',
+                        'subspace': '-3/2',
+                        'pi2_amp': 0.8,
+                        'pi2_dur': 150.0,
+                    }
+                ]
+            )
+        )
+
+        expected = {
+            'X(pi2)': (0.0, 150.0),
+            'X(pi)': (0.0, 300.0),
+            'Y(pi2)': (90.0, 150.0),
+            'Y(pi)': (90.0, 300.0),
+        }
+        for gate, (phase, duration) in expected.items():
+            with self.subTest(gate=gate):
+                parameters = tracker.get_nuclear_pulse_parameters(
+                    'Si5', gateType=gate, electron_state='ms-3/2'
+                )
+                self.assertEqual(
+                    parameters,
+                    {
+                        'frequency': 8.125,
+                        'amplitude': 0.8,
+                        'phase': phase,
+                        'duration': duration,
+                    },
+                )
+                self.assertTrue(
+                    all(isinstance(value, float) for value in parameters.values())
+                )
+
+    def test_nuclear_gate_rejects_unsupported_inputs(self):
+        tracker = TransitionTracker.__new__(TransitionTracker)
+        tracker.transitions = [
+            Transition(
+                name='29si5 ms-1.5',
+                parent=SimpleNamespace(_spin_number=1.5),
+                current_frequency=8.125,
+            )
+        ]
+        tracker.register = SimpleNamespace(
+            df=pd.DataFrame(
+                [
+                    {
+                        'spin_name': 'Si5',
+                        'subspace': '-3/2',
+                        'pi2_amp': 0.8,
+                        'pi2_dur': 150.0,
+                    }
+                ]
+            )
+        )
+
+        parameters = tracker.get_nuclear_pulse_parameters(
+            'Si5', gateType='X(pi)', electron_state='-1.5'
+        )
+        self.assertEqual(parameters['duration'], 300.0)
+        with self.assertRaisesRegex(ValueError, 'Unsupported nuclear gate'):
+            tracker.get_nuclear_pulse_parameters(
+                'Si5', gateType='Z(pi)', electron_state='-1.5'
+            )
+        with self.assertRaisesRegex(ValueError, 'No calculated transition'):
+            tracker.get_nuclear_pulse_parameters(
+                'Si6', gateType='X(pi)', electron_state='-1.5'
+            )
+
+    def test_ddrf_gate_uses_calibrated_register_row(self):
+        tracker = TransitionTracker.__new__(TransitionTracker)
+        tracker.transitions = [
+            Transition(
+                name='29si5 ms-1.5',
+                parent=SimpleNamespace(_spin_number=1.5),
+                current_frequency=8.125,
+            )
+        ]
+        tracker.register = SimpleNamespace(
+            df=pd.DataFrame(
+                [
+                    {
+                        'spin_name': 'Si5',
+                        'subspace': '-3/2',
+                        'dd_method': 'xy8',
+                        'comment': 'test candidate',
+                        'ddrf_amp': 0.3,
+                        'ddrf_phase_inc': 0.4,
+                        'ddrf_tau': 10.0,
+                        'detuning': 0.05,
+                        'n_rep_ddrf': 1.0,
+                    },
+                    {
+                        'spin_name': 'Si5',
+                        'subspace': '-3/2',
+                        'dd_method': 'knillpi',
+                        'comment': 'tau from tau finder, calibrated_gate',
+                        'ddrf_amp': 0.58,
+                        'ddrf_phase_inc': 1.14,
+                        'ddrf_tau': 22.0,
+                        'detuning': 0.04,
+                        'n_rep_ddrf': 2.0,
+                    },
+                ]
+            )
+        )
+
+        tracker._e_gate_dur = 0.128
+        with tempfile.TemporaryDirectory() as temp_dir:
+            gate_parameters = GateParameters(
+                str(Path(temp_dir) / 'e_gate_ou350deg-L2.dat'), create=True
+            )
+            gate_parameters.save_calibration(
+                gate_time=0.128, pi_amp=0.64, pi2_amp=0.42, date='2026-12-04'
+            )
+            tracker.gate_parameters = {'L2': gate_parameters}
+            parameters = tracker.get_nuclear_pulse_parameters(
+                'Si5',
+                gateType='DDRFY(pi2)',
+                electron_state='ms-3/2',
+                electron_transition_index='2',
+            )
+        self.assertEqual(
+            parameters,
+            {
+                'frequency': 8.125,
+                'ddrf_amp': 0.58,
+                'ddrf_phase_inc': 1.14,
+                'ddrf_tau': 22.0,
+                'detuning': 0.04,
+                'n_rep_ddrf': 2,
+                'dd_method': 'knillpi',
+                'electron_transition': 'L2',
+                'electron_amp': 0.42,
+                'electron_duration': 0.128,
+            },
+        )
+
+    def test_ddrf_gate_rejects_ambiguous_register_rows(self):
+        tracker = TransitionTracker.__new__(TransitionTracker)
+        tracker.transitions = [
+            Transition(
+                name='29si5 ms-1.5',
+                parent=SimpleNamespace(_spin_number=1.5),
+                current_frequency=8.125,
+            )
+        ]
+        row = {
+            'spin_name': 'Si5',
+            'subspace': '-3/2',
+            'dd_method': 'knillpi',
+            'comment': 'test candidate',
+            'ddrf_amp': 0.58,
+            'ddrf_phase_inc': 1.14,
+            'ddrf_tau': 22.0,
+            'detuning': 0.04,
+            'n_rep_ddrf': 2.0,
+        }
+        tracker.register = SimpleNamespace(df=pd.DataFrame([row, row]))
+
+        with self.assertRaisesRegex(ValueError, 'expected exactly one'):
+            tracker.get_nuclear_pulse_parameters(
+                'Si5', gateType='DDRFX(pi)', electron_state='-3/2'
+            )
+
+    def test_gate_parameters_log_history_and_require_matching_gate_time(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            filepath = str(Path(temp_dir) / 'e_gate_ou350deg-C1.dat')
+            parameters = GateParameters(filepath, create=True)
+            parameters.save_calibration(
+                gate_time=0.128,
+                pi_amp=0.65,
+                pi2_amp=0.43,
+                date='2026-12-03',
+            )
+            parameters.save_calibration(
+                gate_time=0.256,
+                pi_amp=0.82,
+                pi2_amp=0.56,
+                date='2026-12-04',
+            )
+
+            loaded = GateParameters(filepath)
+            self.assertEqual(
+                loaded.parameters_for_gate('DDRFX(pi)', 0.128),
+                (0.65, 0.128),
+            )
+            self.assertEqual(
+                loaded.parameters_for_gate('CDDRFY(pi2)', 0.256),
+                (0.56, 0.256),
+            )
+            with self.assertRaisesRegex(ValueError, 'No electron gate calibration'):
+                loaded.parameters_for_gate('DDRFX(pi)', 0.2)
+
+    def test_tracker_saves_and_loads_named_electron_gate_calibration(self):
+        tracker = TransitionTracker.__new__(TransitionTracker)
+        tracker._awg = SimpleNamespace(
+            mcas_dict=SimpleNamespace(
+                awgs={
+                    '2g': SimpleNamespace(
+                        ch={1: SimpleNamespace(output_amplitude=0.35)}
+                    )
+                }
+            )
+        )
+        tracker._e_gate_dur = 0.128
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch('qudi.logic.transition_tracker.TT_LOG_DIR', temp_dir):
+                tracker.save_gate_calibration(
+                    'C1', pi_amp=0.7, pi2_amp=0.45
+                )
+                expected_file = Path(temp_dir) / 'e_gate_ou350deg-C1.dat'
+                self.assertTrue(expected_file.is_file())
+
+                tracker.load_gate_parameters()
+                self.assertEqual(
+                    tracker.gate_parameters['C1'].parameters_for_gate(
+                        'DDRFY(pi2)', 0.128
+                    ),
+                    (0.45, 0.128),
+                )
+
+    def test_electron_transition_selection_uses_side_and_index(self):
+        tracker = TransitionTracker.__new__(TransitionTracker)
+        tracker._e_gate_dur = 0.128
+
+        class Calibration:
+            def parameters_for_gate(self, gate_type, gate_time):
+                return 0.5, gate_time
+
+        tracker.gate_parameters = {
+            'L1': Calibration(),
+            'R2': Calibration(),
+        }
+        self.assertEqual(
+            tracker._electron_gate_parameters(-0.5, '1', 'DDRFX(pi)'),
+            {
+                'electron_transition': 'L1',
+                'electron_amp': 0.5,
+                'electron_duration': 0.128,
+            },
+        )
+        self.assertEqual(
+            tracker._electron_gate_parameters(0.5, '2', 'CDDRFY(pi2)'),
+            {
+                'electron_transition': 'R2',
+                'electron_amp': 0.5,
+                'electron_duration': 0.128,
+            },
+        )
 
 
 if __name__ == '__main__':
