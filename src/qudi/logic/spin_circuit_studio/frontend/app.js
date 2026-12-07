@@ -322,9 +322,13 @@ async function compile(action){
  const payload=await res.json();if(seq!==exportSeq)return;
  if(!res.ok){outputCode='';out.classList.add('error');out.textContent=payload.error||'Export unavailable';}
  else{outputCode=payload.code;out.innerHTML=highlightCode(payload.code,fmt);}
- $('send-to-setup').disabled=!res.ok||!['qasm','qiskit'].includes(fmt)||typeof payload.code!=='string'||!payload.code.trim();
+ $('send-to-setup').disabled=!res.ok||fmt!=='qiskit'||typeof payload.code!=='string'||!payload.code.trim();
  if(!$('page-measurement').classList.contains('hidden'))refreshMeasurementCode();
- $('export-note').textContent=fmt==='mcas'?'Legacy NV three-spin mapping only. This is not a SiC/squdi driver.':fmt==='qiskit'?'Qiskit Python source; requires Qiskit to execute. No hardware control.':'DDRF is decomposed into standard gates for OpenQASM 2.0.';
+ if(action==='setup'&&payload.setup_file){
+  $('export-note').textContent=`MCAS script written: ${payload.setup_file}. The generated script is not executed automatically.`;
+ }else{
+  $('export-note').textContent=fmt==='mcas'?'Legacy NV three-spin mapping only. This is not a SiC/squdi driver.':fmt==='qiskit'?'Qiskit Python source; use “Export to setup” to compile it into a TransitionTracker-backed MCAS script.':'DDRF is decomposed into standard gates for OpenQASM 2.0.';
+ }
  }catch(error){if(seq!==exportSeq)return;outputCode='';out.classList.add('error');out.textContent=`Server unavailable: ${error.message}`;}
 }
 function loadSaved(){try{const s=JSON.parse(localStorage.getItem('sic-circuit-studio-v2'));if(!s)return;

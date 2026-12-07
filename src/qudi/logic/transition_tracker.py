@@ -2330,6 +2330,32 @@ class TransitionTracker(LogicBase):
             'electron_amp': float(electron_amp),
             'electron_duration': float(electron_duration),
         }
+
+    def get_electron_pulse_parameters(
+        self, electron_state, gate_type, electron_transition_index='2'
+    ):
+        """Return the calibrated electron pulse and its frequency for a gate."""
+        if not isinstance(electron_state, str):
+            raise TypeError('electron_state must be a string.')
+        state = self._parse_electron_state(electron_state)
+        parameters = self._electron_gate_parameters(
+            state, electron_transition_index, gate_type
+        )
+        nuclear_state = {
+            spin.replace('si', 'Si').replace('c', 'C'): [0]
+            for spin in self.c13_list + self.si29_list
+        }
+        frequencies = np.asarray(
+            self.mfl(nuclear_state, ms_trans=parameters['electron_transition'][0]),
+            dtype=float,
+        )
+        if frequencies.size != 1 or not np.isfinite(frequencies[0]):
+            raise ValueError(
+                "Could not resolve one electron frequency for transition '{}'."
+                .format(parameters['electron_transition'])
+            )
+        return {'frequency': float(frequencies[0]), **parameters}
+
     def plot_rabi_parameters(self):
         idx = 0
         c13ms0_shown=False
@@ -2640,6 +2666,13 @@ class TransitionTracker(LogicBase):
                 'Y(pi), DDRFX(pi2), DDRFX(pi), DDRFY(pi2), DDRFY(pi), CDDRFX(pi2), CDDRFX(pi), CDDRFY(pi2), or CDDRFY(pi).'
                 .format(gateType)
             )
+        if gate in {'CDDRFX(PI)', 'CDDRFY(PI)'}:
+            warnings.warn(
+                'The CDDRF pi gate is not calibrated; only the pi/2 gate is '
+                'properly calibrated.',
+                UserWarning,
+                stacklevel=2,
+            )
         ms_state = self._parse_electron_state(electron_state)
         requested_spin = self._register_spin_name(
             self.correct_transition_name(qubit1.strip())
@@ -2675,7 +2708,7 @@ class TransitionTracker(LogicBase):
                 **self._electron_gate_parameters(
                     ms_state,
                     electron_transition_index,
-                    'X(PI)', # we need the pi pulse of electron here, even if the nucelar spin gate is pi/2
+                    '(PI)',
                 ),
             }
 
@@ -2694,6 +2727,63 @@ class TransitionTracker(LogicBase):
                 "Nuclear gates with electron coherence protection are not "
                 "implemented in this version of TransitionTracker."
             )
+
+    def get_available_gates(
+        self, electron_state='-1.5', electron_transition_index='2'
+    ):
+        """Return calibrated single- and two-qubit gates for active spins.
+
+        Strongly coupled 29Si spins are excluded. Single-qubit entries list
+        X/Y pi and pi/2 gates; two-qubit entries list calibrated CDDRF pi/2
+        gates.
+        """
+        if not isinstance(electron_state, str):
+            raise TypeError('electron_state must be a string.')
+        if electron_transition_index not in ('1', '2'):
+            raise ValueError("electron_transition_index must be '1' or '2'.")
+        self._parse_electron_state(electron_state)
+
+        single_qubit_gates = ('X(PI2)', 'X(PI)', 'Y(PI2)', 'Y(PI)')
+        two_qubit_gates = ('CDDRFX(PI2)', 'CDDRFY(PI2)', 'CDDRFX(PI)', 'CDDRFY(PI)')
+        available = {
+            'e': {'single_qubit': [], 'two_qubit': []},
+        }
+
+        def is_calibrated(spin, gate, is_electron=False):
+            try:
+                if is_electron:
+                    self.get_electron_pulse_parameters(
+                        electron_state, gate, electron_transition_index
+                    )
+                else:
+                    self.get_nuclear_pulse_parameters(
+                        spin,
+                        gateType=gate,
+                        electron_state=electron_state,
+                        electron_transition_index=electron_transition_index,
+                    )
+            except (FileNotFoundError, ValueError):
+                return False
+            return True
+
+        for gate in single_qubit_gates:
+            if is_calibrated('e', gate, is_electron=True):
+                available['e']['single_qubit'].append(gate)
+
+        for spin in self.spin_name_list[1:]:
+            spin_name = str(spin).strip()
+            if spin_name.lower().startswith('29si'):
+                continue
+            spin_gates = {'single_qubit': [], 'two_qubit': []}
+            for gate in single_qubit_gates:
+                if is_calibrated(spin_name, gate):
+                    spin_gates['single_qubit'].append(gate)
+            for gate in two_qubit_gates:
+                if is_calibrated(spin_name, gate):
+                    spin_gates['two_qubit'].append(gate)
+            available[spin_name] = spin_gates
+
+        return available
 
     def change_transition_frequency(self, fd, current_magnetic_field=None, test_mode=False):
         """

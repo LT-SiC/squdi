@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import unittest
+import warnings
 from pathlib import Path
 import sys
 import tempfile
@@ -464,10 +465,118 @@ class SpinHamTests(unittest.TestCase):
                 'n_rep_ddrf': 2,
                 'dd_method': 'knillpi',
                 'electron_transition': 'L2',
-                'electron_amp': 0.42,
+                'electron_amp': 0.64,
                 'electron_duration': 0.128,
             },
         )
+
+    def test_cddrf_pi_gates_warn_that_only_pi2_is_calibrated(self):
+        for gate_type in ('CDDRFX(PI)', 'CDDRFY(PI)'):
+            tracker = TransitionTracker.__new__(TransitionTracker)
+            tracker.transitions = [
+                Transition(
+                    name='si3 ms-1.5',
+                    parent=SimpleNamespace(_spin_number=1.5),
+                    current_frequency=8.125,
+                )
+            ]
+            with (
+                patch.object(
+                    tracker,
+                    '_registered_ddrf_parameters',
+                    return_value={'ddrf_amp': 0.5},
+                ),
+                patch.object(
+                    tracker,
+                    '_electron_gate_parameters',
+                    return_value={
+                        'electron_transition': 'L2',
+                        'electron_amp': 0.4,
+                        'electron_duration': 0.128,
+                    },
+                ),
+                warnings.catch_warnings(record=True) as caught,
+            ):
+                warnings.simplefilter('always')
+                tracker.get_nuclear_pulse_parameters(
+                    'si3',
+                    gateType=gate_type,
+                    electron_state='-1.5',
+                    electron_transition_index='2',
+                )
+
+            self.assertTrue(
+                any('only the pi/2 gate is properly calibrated' in str(w.message)
+                    for w in caught),
+                gate_type,
+            )
+
+    def test_available_gates_excludes_29si_and_reports_calibrated_ddrf(self):
+        tracker = TransitionTracker.__new__(TransitionTracker)
+        tracker.spin_name_list = ['e', '29si', 'si3', 'si4']
+        tracker.transitions = [
+            Transition(
+                name='{} ms-1.5'.format(spin),
+                parent=SimpleNamespace(_spin_number=1.5),
+                current_frequency=8.125,
+            )
+            for spin in ('si3', 'si4')
+        ]
+        register_rows = []
+        for spin, comments in (
+            ('Si3', ['calibrated gate']),
+            ('Si4', ['candidate one', 'candidate two']),
+        ):
+            for comment in comments:
+                register_rows.append({
+                    'spin_name': spin,
+                    'subspace': '-3/2',
+                    'comment': comment,
+                    'dd_method': 'knillpi',
+                    'pi2_amp': 0.4,
+                    'pi2_dur': 150.0,
+                    'ddrf_amp': 0.5,
+                    'ddrf_phase_inc': 0.7,
+                    'ddrf_tau': 20.0,
+                    'detuning': 0.02,
+                    'n_rep_ddrf': 2.0,
+                })
+        tracker.register = SimpleNamespace(df=pd.DataFrame(register_rows))
+
+        with (
+            patch.object(tracker, 'get_electron_pulse_parameters', return_value={}),
+            patch.object(
+                tracker,
+                '_electron_gate_parameters',
+                return_value={
+                    'electron_transition': 'L2',
+                    'electron_amp': 0.5,
+                    'electron_duration': 0.128,
+                },
+            ),
+            warnings.catch_warnings(),
+        ):
+            warnings.simplefilter('ignore')
+            available = tracker.get_available_gates()
+
+        single_gates = ['X(PI2)', 'X(PI)', 'Y(PI2)', 'Y(PI)']
+        self.assertEqual(
+            available,
+            {
+                'e': {'single_qubit': single_gates, 'two_qubit': []},
+                'si3': {
+                    'single_qubit': single_gates,
+                    'two_qubit': [
+                        'CDDRFX(PI2)',
+                        'CDDRFY(PI2)',
+                        'CDDRFX(PI)',
+                        'CDDRFY(PI)',
+                    ],
+                },
+                'si4': {'single_qubit': single_gates, 'two_qubit': []},
+            },
+        )
+        self.assertNotIn('29si', available)
 
     def test_ddrf_gate_rejects_ambiguous_register_rows(self):
         tracker = TransitionTracker.__new__(TransitionTracker)
@@ -578,6 +687,32 @@ class SpinHamTests(unittest.TestCase):
             {
                 'electron_transition': 'R2',
                 'electron_amp': 0.5,
+                'electron_duration': 0.128,
+            },
+        )
+
+    def test_electron_pulse_parameters_include_transition_tracker_frequency(self):
+        tracker = TransitionTracker.__new__(TransitionTracker)
+        tracker._e_gate_dur = 0.128
+        tracker.c13_list = []
+        tracker.si29_list = ['29si5']
+
+        class Calibration:
+            def parameters_for_gate(self, gate_type, gate_time):
+                amplitude = 0.42 if gate_type.endswith('(PI2)') else 0.64
+                return amplitude, gate_time
+
+        tracker.gate_parameters = {'L2': Calibration()}
+        tracker.mfl = lambda nuclear_state, ms_trans: np.array([130.25])
+
+        self.assertEqual(
+            tracker.get_electron_pulse_parameters(
+                '-1.5', 'X(PI2)', '2'
+            ),
+            {
+                'frequency': 130.25,
+                'electron_transition': 'L2',
+                'electron_amp': 0.42,
                 'electron_duration': 0.128,
             },
         )

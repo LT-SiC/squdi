@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import copy
-from fileinput import filename
+import os
 import threading
 
 from PySide6 import QtCore
@@ -15,15 +15,29 @@ from qudi.core.statusvariable import StatusVar
 from .backend.circuit import normalize, qasm2
 from .http_server import create_server
 
-from qudi.logic.compiler_mcas_qiskit.compiler_qiskit_mcas import *
+from qudi.logic.compiler_mcas_qiskit.compiler_qiskit_mcas import (
+    construct_full_mcas_file,
+)
 
 class SpinCircuitStudioLogic(LogicBase):
     # TODO: How to handle multiple clients? Currently, the last client to export a circuit will overwrite the previous one. Should we maintain a list of clients and their circuits, or just the last one?
     # TODO: How to get measurement data from the queue logic and disoplay it in the studio?
     """Serve the browser studio and publish generic OpenQASM updates."""
     queue_logic = Connector(interface='QueueLogic')
+    # TODO: Implement transition tracker logic connector
+    # transitiontracker_logic = Connector(interface='QueueLogic')
 
     _port = ConfigOption(name="port", default=8765, missing="nothing")
+    _electron_state = ConfigOption(
+        name="electron_state",
+        default="-1.5",
+        missing="nothing",
+    )
+    _electron_transition_index = ConfigOption(
+        name="electron_transition_index",
+        default="2",
+        missing="nothing",
+    )
     
     circuit = StatusVar(name="circuit", default=None)
     openqasm_code = StatusVar(name="openqasm_code", default="")
@@ -42,6 +56,8 @@ class SpinCircuitStudioLogic(LogicBase):
         self._state_lock = threading.RLock()
 
     def on_activate(self) -> None:
+
+        # available_qubits = transitiontracker_logic.get_available_qubits()
         self._queue_logic = self.queue_logic()
         self._server = create_server(
             port=self._port,
@@ -89,22 +105,38 @@ class SpinCircuitStudioLogic(LogicBase):
             self.openqasm_code = code
         self.sigOpenQasmUpdated.emit(code, copy.deepcopy(normalized))
 
-    def _handle_setup_export(self, code: str, code_format: str) -> None:
-        self.log.info("%s", code)
-        print(code_format)
-        print(code)
-        self.sigSetupExported.emit(code, code_format)
+    def _handle_setup_export(
+        self, circuit: dict, code: str, code_format: str
+    ) -> str:
+        if code_format != "qiskit":
+            raise ValueError(
+                "Only Qiskit-format circuits can currently be exported to MCAS."
+            )
+        if not isinstance(self._electron_state, str):
+            raise TypeError("electron_state must be configured as a string.")
+        if not isinstance(self._electron_transition_index, str):
+            raise TypeError(
+                "electron_transition_index must be configured as a string."
+            )
 
-    def _log_setup_qasm(self, code: str) -> None:
-        print("%s", code)
-        self.log.info("%s", code)
-        username = 'default_user' # TODO: get username from server or from the client
-        mcas_file_path = 'C:/Users/ehess/OneDrive/Dokumente/Software/squdi/src/qudi/notebooks/UserScripts/web_interface' # hardcoded for test reasons
-        file_name = construct_full_mcas_file(code, username, mcas_file_path) # qc, username, desired_file_path
-        print(file_name)
-        # TODO: translate QASM code to mcas readable format.
-        # TODO: write code to a file in the Qudi log directory, e.g. "setup.qasm" or "setup_<timestamp>.qasm"
-        # TODO: let queuelogic know that a new setup.qasm is available, so it can be used for the next run
+        destination = os.path.join(
+            self._queue_logic.user_script_folder,
+            "spin_circuit_studio",
+        )
+        file_name = construct_full_mcas_file(
+            circuit,
+            "circuit_studio",
+            destination,
+            transition_tracker=self._queue_logic._tt,
+            electron_state=self._electron_state,
+            electron_transition_index=self._electron_transition_index,
+        )
+        self.log.info(
+            "Compiled Circuit Studio circuit to %s",
+            os.path.join(destination, file_name + ".py"),
+        )
+        self.sigSetupExported.emit(code, code_format)
+        return file_name
 
 
     def set_circuit(self, circuit: dict) -> str:
