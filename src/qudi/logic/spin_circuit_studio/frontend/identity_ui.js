@@ -71,6 +71,21 @@
     }
     if (submit) submit.addEventListener('click', act);
     if (field) field.addEventListener('keydown', e => { if (e.key === 'Enter') {e.preventDefault(); act();} });
+    /* UX: remember a valid typed username on blur and window close. */
+    if (field) {
+      field.addEventListener('change', () => {
+        const candidate = field.value.trim().toLowerCase();
+        if (candidate !== username && valid(candidate)) api.switchUser(candidate);
+      });
+    }
+    window.addEventListener('pagehide', () => {
+      if (!field) return;
+      const candidate = field.value.trim().toLowerCase();
+      if (candidate === username || !valid(candidate)) return;
+      if (!mapping[candidate]) mapping[candidate] = crypto.randomUUID();
+      username = candidate;
+      persist();
+    });
     api.refreshJobs();
   });
 })();
