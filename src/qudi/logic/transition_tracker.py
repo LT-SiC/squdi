@@ -8,7 +8,7 @@ import shutil
 import qudi.logic.misc as misc
 from numbers import Number
 import scipy.interpolate
-from qudi.logic.qudip_enhanced.nv_hamilton import NVHam
+from qudi.logic.qudip_enhanced.nv_hamilton import SpinHam
 from qudi.logic.qudip_enhanced.nv_hamilton import gamma
 from qudi.logic.qudip_enhanced import sort_eigenvalues_standard_basis
 from qudi.logic.qudip_enhanced.analyze import flipped_spin_numbers, single_quantum_transitions_non_hf_spins, get_transition_frequency
@@ -528,6 +528,192 @@ class RabiParametersStatic:
         if len(kwargs) == 0:
             plt.show()
 
+class RegisterRabiParameters:
+    tnf = 1
+
+    def __init__(self, pi2_amp, pi2_dur, transition_name=None):
+        self.pi2_amp = float(pi2_amp)
+        self.pi2_dur = float(pi2_dur)
+        if (not np.isfinite(self.pi2_amp) or self.pi2_amp <= 0
+                or not np.isfinite(self.pi2_dur) or self.pi2_dur <= 0):
+            raise ValueError(
+                'Register pi2_amp and pi2_dur must be finite positive values.'
+            )
+        self.transition_name = transition_name
+        self.phi = 0.0
+        self.phi_dict = {self.pi2_amp: self.phi}
+        self._pi2_omega = 0.25 / self.pi2_dur
+
+    def _drive_parameters(self, tni=None, **kwargs):
+        if tni is not None and np.asarray(tni).size > self.tnf:
+            raise ValueError('Register pulse calibration supports one transition.')
+        if len(kwargs) != 1:
+            raise ValueError('Exactly one drive parameter must be specified.')
+
+        key, value = next(iter(kwargs.items()))
+        if key not in ('amplitude', 'omega', 'period', 'pi', 'pi2'):
+            raise ValueError("Drive parameter must be one of 'amplitude', 'omega', 'period', 'pi', or 'pi2'.")
+        value = np.asarray(value, dtype=float)
+        if not np.all(np.isfinite(value)):
+            raise ValueError('Drive parameter values must be finite.')
+
+        if key == 'amplitude':
+            amplitude = value
+            omega = self._pi2_omega * amplitude / self.pi2_amp
+        else:
+            if np.any(value <= 0):
+                raise ValueError('Drive parameter values must be positive.')
+            if key == 'omega':
+                omega = value
+            elif key == 'period':
+                omega = 1.0 / value
+            elif key == 'pi':
+                omega = 0.5 / value
+            else:
+                omega = 0.25 / value
+            amplitude = self.pi2_amp * omega / self._pi2_omega
+
+        return amplitude, omega
+
+    def amplitude(self, tni=None, **kwargs):
+        return self._drive_parameters(tni=tni, **kwargs)[0]
+
+    def omega(self, tni=None, **kwargs):
+        return self._drive_parameters(tni=tni, **kwargs)[1]
+
+    def period(self, **kwargs):
+        return 1.0 / self.omega(**kwargs)
+
+    def pi(self, **kwargs):
+        return 0.5 / self.omega(**kwargs)
+
+    def pi2(self, **kwargs):
+        return 0.25 / self.omega(**kwargs)
+
+
+class GateParameters:
+    """Logged pi/pi2 amplitudes calibrated for a fixed electron gate time."""
+
+    columns = ('gate_time', 'pi_amp', 'pi2_amp', 'date')
+
+    def __init__(self, filepath, create=False):
+        if not isinstance(filepath, str):
+            raise TypeError('filepath must be a string.')
+        self.filepath = filepath
+        if not os.path.isfile(filepath):
+            if not create:
+                raise FileNotFoundError(
+                    "Electron gate calibration file '{}' was not found.".format(filepath)
+                )
+            self.data = pd.DataFrame(columns=self.columns)
+        else:
+            self._load()
+
+    def _load(self):
+        data = pd.read_csv(self.filepath, sep='\t')
+        missing_columns = set(self.columns).difference(data.columns)
+        if missing_columns:
+            raise ValueError(
+                "Electron gate calibration file '{}' is missing columns: {}."
+                .format(self.filepath, ', '.join(sorted(missing_columns)))
+            )
+        data = data.loc[:, list(self.columns)].copy()
+        for column in ('gate_time', 'pi_amp', 'pi2_amp'):
+            data[column] = pd.to_numeric(data[column], errors='coerce')
+            values = data[column].to_numpy(dtype=float)
+            if not np.all(np.isfinite(values)) or np.any(values <= 0):
+                raise ValueError(
+                    "Electron gate calibration column '{}' in '{}' must "
+                    "contain finite positive values.".format(column, self.filepath)
+                )
+        if data.empty:
+            raise ValueError(
+                "Electron gate calibration file '{}' contains no calibrations."
+                .format(self.filepath)
+            )
+        if data['date'].isna().any():
+            raise ValueError(
+                "Electron gate calibration file '{}' has a missing date."
+                .format(self.filepath)
+            )
+        data['date'] = data['date'].astype(str)
+        if data['date'].str.strip().eq('').any():
+            raise ValueError(
+                "Electron gate calibration file '{}' has an empty date."
+                .format(self.filepath)
+            )
+        self.data = data.reset_index(drop=True)
+
+    def save_calibration(self, gate_time, pi_amp, pi2_amp, date=None):
+        values = {
+            'gate_time': gate_time,
+            'pi_amp': pi_amp,
+            'pi2_amp': pi2_amp,
+        }
+        for name, value in values.items():
+            try:
+                numeric_value = float(value)
+            except (TypeError, ValueError):
+                raise ValueError('{} must be a finite positive number.'.format(name))
+            if not np.isfinite(numeric_value) or numeric_value <= 0:
+                raise ValueError('{} must be a finite positive number.'.format(name))
+            values[name] = numeric_value
+        values['date'] = (
+            datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+            if date is None else str(date)
+        )
+        if not values['date'].strip():
+            raise ValueError('date must not be empty.')
+
+        new_row = pd.DataFrame([values], columns=self.columns)
+        updated_data = (
+            new_row
+            if self.data.empty
+            else pd.concat([self.data, new_row], ignore_index=True)
+        )
+        updated_data.to_csv(self.filepath, sep='\t', index=False)
+        self._load()
+
+    def parameters_for_gate(self, gate_type, gate_time):
+        gate = str(gate_type).strip().upper()
+        if gate.endswith('(PI2)'):
+            amplitude_column = 'pi2_amp'
+        elif gate.endswith('(PI)'):
+            amplitude_column = 'pi_amp'
+        else:
+            raise ValueError(
+                "Gate type '{}' must specify pi or pi2.".format(gate_type)
+            )
+        try:
+            gate_time = float(gate_time)
+        except (TypeError, ValueError):
+            raise ValueError('gate_time must be a finite positive number.')
+        if not np.isfinite(gate_time) or gate_time <= 0:
+            raise ValueError('gate_time must be a finite positive number.')
+
+        matching = self.data[
+            np.isclose(
+                self.data['gate_time'].to_numpy(dtype=float),
+                gate_time,
+                rtol=0.0,
+                atol=1e-12,
+            )
+        ]
+        if matching.empty:
+            available_times = ', '.join(
+                '{:.12g}'.format(value)
+                for value in self.data['gate_time'].unique()
+            )
+            raise ValueError(
+                "No electron gate calibration for gate_time {} us in '{}'. "
+                "Available gate times: {}.".format(
+                    gate_time, self.filepath, available_times
+                )
+            )
+        calibration = matching.iloc[-1]
+        return float(calibration[amplitude_column]), float(calibration['gate_time'])
+
+
 class RabiParametersSingle(object):
     def __init__(self, rp, tni=None, **kwargs):
         self.rp = rp #rabi parameters
@@ -631,7 +817,14 @@ class Transition:
         name = TransitionTracker.correct_transition_name(self.name)
         self.nuc, ms = name.split(' ')
         self.ms_state = float(ms[2:])
-        self.spin_type = '14n' if '14n' in self.nuc else '13c' # FIXME should be 29si, how to properly handle di-atomic bath?
+        if '14n' in self.nuc:
+            self.spin_type = '14n'
+        elif '15n' in self.nuc:
+            self.spin_type = '15n'
+        elif 'si' in self.nuc:
+            self.spin_type = '29si'
+        else:
+            self.spin_type = '13c'
         if self.spin_type == '14n':
             self.start_angular_momentum, self.end_angular_momentum = sorted([0, int(self.nuc[-2:])])
         else:
@@ -1422,11 +1615,31 @@ class TauOptimizer: #for DDRF tau
 
 
 class TransitionTracker(LogicBase):
+    '''
+    Example config:
+        transitiontrackerlogic:
+                module.Class: 'transition_tracker.TransitionTracker'
+                connect:
+                    mcas_dict_holder: 'mcas_dict_holder'
+                    # rabi_logic: 'rabilogic'
+                    # odmr_logic: 'odmrlogic'
+                    # ple_logic: 'laserscannerlogic'
+                    # powerstabilization_logic: 'powerstabilizationlogic'
+                options:
+                    spin_number: 1.5
+                    current_spins: '29si' # '29si5,13c21' # needs to have a "hf_*.txt" file in transition_tracker_log
+                    e_gate_dur: 0.128 # µs
+            
+        The strongly coupled spins (14n, 15n or the 5MHz Si for the NV have different label conventions)
+        They are just indicated by their spin name in the config, and the code will automatically add them to the list of spins to track.
+        Weakly coupled spins have a name either 13c50 (by their hyperfine coupling) 
+        or si3 (by their name of the register).
+    '''
     _spin_number = ConfigOption('spin_number', 1.5)
     _current_spins = ConfigOption('current_spins', default = '')
     _e_gate_dur = ConfigOption('e_gate_dur', default = 0.128)
     c13_list = []#'13c5']#['13c414', '13c90', '13c13', '13c6', '13c-5', '13c-6']
-    si29_list = [] ######          THIS MUST BE LOWERCASE !!!!!!!!!!!!!!!!!!!!!!!!
+    si29_list = [] # THIS MUST BE LOWERCASE !!!!!!!!!!!!!!!!!!!!!!!!
     transitions = misc.ret_property_array_like_typ('transitions', Transition)
     
     mcas_dict_holder         = Connector(interface ='McasDictHolderInterface', optional = True) # This is only needed to check the AWG output amplitude
@@ -1436,6 +1649,7 @@ class TransitionTracker(LogicBase):
     update_tt_nuclear_gui = Signal()
     update_tt_electron_gui = Signal() #is it connected?
     strong_spins_list=['14N', '13C414', '13C90','29Si8', '29Si8.00',"29Si2.2","29Si8.74"]
+    electron_gate_transitions = ('L1', 'L2', 'C1', 'C2', 'R1', 'R2')
 
     def _optional_module(self, name):
         """Return the connected module, or None (with a warning) if it is not in the config."""
@@ -1476,8 +1690,7 @@ class TransitionTracker(LogicBase):
 
         # self.xyz = pi3d.get_last_values_from_file('xyz')
         self.current_local_oscillator_freq = 0. # get_last_value_from_file('current_local_oscillator_freq') #also not using it.
-        self.e_transitions = np.arange(-1*self._spin_number,self._spin_number+1,1)
-        self.e_transitions = [str(spin_state) if spin_state < 0 else "+" + str(spin_state) for spin_state in self.e_transitions]
+        self.e_transitions = self._electron_transition_names(self._spin_number)
         self.transition_name_list = [self.e_transitions] + [['+0.5', '-0.5']] * (len(self.c13_list)+len(self.si29_list))
         self.states_list = [range(len(i)) for i in self.transition_name_list]
         self.spin_name_list = ['e'] + self.c13_list + self.si29_list
@@ -1486,6 +1699,7 @@ class TransitionTracker(LogicBase):
         self.load_transitions()
         if not self._awg.mcas_dict.debug_mode:
             self.load_rabi_parameters()
+            self.load_gate_parameters()
         else:
             print("TT: AWG in debug mode")
         self.update_stuff()
@@ -1499,16 +1713,25 @@ class TransitionTracker(LogicBase):
     def on_deactivate(self):
         pass
 
+    @staticmethod
+    def _electron_transition_names(spin_number):
+        electron_states = np.arange(spin_number, -spin_number - 1, -1)
+        return [
+            str(spin_state) if spin_state < 0 else "+" + str(spin_state)
+            for spin_state in electron_states
+        ]
+
     def load_current_spin(self):
         #File = TT_LOG_DIR+"\current_n_spins.csv"
         #spins= np.loadtxt(File,dtype=str).tolist()
         if len(self._current_spins)>0:
             for spin in self._current_spins.split(','):
-                spin=str(spin)
+                spin=str(spin).strip()
                 if "si" in spin.lower():
                     self.si29_list.append(spin.lower())
                 else:
                     self.c13_list.append(spin.lower())
+                # todo: one could also add the nitrogen spins here which are currently handled differently.
                 self.strong_spins_list.append(spin.replace("si","Si").replace("c","C"))
 
 
@@ -1760,41 +1983,249 @@ class TransitionTracker(LogicBase):
         
         # 14N is just an example. 
         self.g_factors['14n'] = get_last_values_from_file(filename='gamma_14n.dat', full_path=os.path.join(self.log_folder,'gamma_14n.dat'))[0]#r"{}\gamma_14n.dat".format(self.log_folder))[0]
-        self.qp = {'14n': get_last_values_from_file(filename='qp_14n.dat', full_path=os.path.join(self.log_folder,'qp_14n.dat'))[0]}#r"{}\qp_14n.dat".format(self.log_folder))[0]}
+        self.qp = {
+            '14n': get_last_values_from_file(
+                filename='qp_14n.dat',
+                full_path=os.path.join(self.log_folder, 'qp_14n.dat')
+            )[0],
+            '29si': 0.0,
+        }
         self.hf_para_n = {'14n': get_last_values_from_file(filename='hf_14n.dat',
                                                            full_path=os.path.join(self.log_folder,'hf_14n.dat'))[0]
                           }#r"{}\hf_14n.dat".format(self.log_folder))[0]}
         self.hf_perp_n = {'14n': get_last_values_from_file(filename='hf_perp_14n.dat', full_path=os.path.join(self.log_folder,'hf_perp_14n.dat'))[0]}#r"{}\hf_perp_14n.dat".format(self.log_folder))[0]}
-        for key in self.c13_list:
-            print(key)
-        for key in self.si29_list:
-            print(key)
-        self.hf_para_n.update(dict([(key, 
-                                     get_last_values_from_file(filename='hf_{}.dat'.format(key),
-                                                               full_path=os.path.join(
-                                                                   self.log_folder,'hf_{}.dat'.format(key)))[0]
-                                                                   ) for key in self.c13_list+self.si29_list]))
-        self.hf_perp_n.update(dict([(key, 
-                                     get_last_values_from_file(filename='hf_perp_{}.dat'.format(key),
-                                                               full_path=os.path.join(
-                                                                   self.log_folder,'hf_perp_{}.dat'.format(key)))[0]
-                                                                   ) for key in self.c13_list+self.si29_list]))
+        for key in self.c13_list + self.si29_list:
+            if key == '29si':
+                self.hf_para_n[key] = get_last_values_from_file(
+                    filename='hf_{}.dat'.format(key),
+                    full_path=os.path.join(self.log_folder, 'hf_{}.dat'.format(key)),
+                )[0]
+                self.hf_perp_n[key] = get_last_values_from_file(
+                    filename='hf_perp_{}.dat'.format(key),
+                    full_path=os.path.join(self.log_folder, 'hf_perp_{}.dat'.format(key)),
+                )[0]
+            else:
+                couplings = self._registered_hyperfine_parameters(key)
+                self.hf_para_n[key] = couplings['Azz']
+                self.hf_perp_n[key] = couplings['Aperp']
+
+    @staticmethod
+    def _register_spin_name(spin_name):
+        name = str(spin_name).strip().lower()
+        if name.startswith('29si'):
+            return 'Si' + name[4:]
+        if name.startswith('13c'):
+            return 'C' + name[3:]
+        if name.startswith('si'):
+            return 'Si' + name[2:]
+        if name.startswith('c'):
+            return 'C' + name[1:]
+        return name
+
+    @staticmethod
+    def _register_value(rows, column, spin_name, subspace=None):
+        if column not in rows.columns:
+            raise ValueError(
+                "Register is missing '{}' for spin '{}'{}.".format(
+                    column,
+                    spin_name,
+                    " in subspace '{}'".format(subspace) if subspace is not None else '',
+                )
+            )
+        values = pd.to_numeric(rows[column], errors='coerce').to_numpy(dtype=float)
+        values = values[np.isfinite(values)]
+        if values.size == 0:
+            raise ValueError(
+                "Register has no numeric '{}' for spin '{}'{}.".format(
+                    column,
+                    spin_name,
+                    " in subspace '{}'".format(subspace) if subspace is not None else '',
+                )
+            )
+        unique_values = np.unique(values)
+        if unique_values.size != 1:
+            raise ValueError(
+                "Register has inconsistent '{}' values for spin '{}'{}.".format(
+                    column,
+                    spin_name,
+                    " in subspace '{}'".format(subspace) if subspace is not None else '',
+                )
+            )
+        return float(unique_values[0])
+
+    def _register_rows(self, spin_name, subspace=None):
+        register_df = getattr(getattr(self, 'register', None), 'df', None)
+        if register_df is None or 'spin_name' not in register_df.columns:
+            raise ValueError('The transition register has no spin_name data.')
+
+        register_name = self._register_spin_name(spin_name)
+        rows = register_df[
+            register_df['spin_name'].astype(str).str.strip().str.lower()
+            == register_name.lower()
+        ]
+        if subspace is not None:
+            if 'subspace' not in rows.columns:
+                raise ValueError('The transition register has no subspace data.')
+            rows = rows[
+                rows['subspace'].astype(str).str.strip() == str(subspace)
+            ]
+        if rows.empty:
+            location = (
+                " in subspace '{}'".format(subspace)
+                if subspace is not None else ''
+            )
+            raise ValueError(
+                "No register rows found for spin '{}'{}.".format(
+                    register_name, location
+                )
+            )
+        return rows
+
+    def _registered_hyperfine_parameters(self, spin_name):
+        rows = self._register_rows(spin_name)
+        return {
+            column: self._register_value(rows, column, spin_name)
+            for column in ('Azz', 'Aperp')
+        }
+
+    @staticmethod
+    def _register_subspace(ms_state):
+        twice_ms = int(round(2 * ms_state))
+        if twice_ms % 2 == 0:
+            return str(twice_ms // 2)
+        return '{}/2'.format(twice_ms)
+
+    def _registered_rabi_parameters(self, name):
+        transition = self.transition(name)
+        if transition is None:
+            return None
+
+        spin_name = self._register_spin_name(transition.nuc)
+        subspace = self._register_subspace(transition.ms_state)
+        rows = self._register_rows(spin_name, subspace=subspace)
+        pi2_amp = self._register_value(
+            rows, 'pi2_amp', spin_name, subspace=subspace
+        )
+        pi2_dur = self._register_value(
+            rows, 'pi2_dur', spin_name, subspace=subspace
+        )
+        return RegisterRabiParameters(
+            pi2_amp=pi2_amp,
+            pi2_dur=pi2_dur,
+            transition_name=transition.name,
+        )
+
+    def _registered_ddrf_parameters(self, spin_name, subspace):
+        rows = self._register_rows(spin_name, subspace=subspace)
+        if len(rows) > 1:
+            if 'comment' not in rows.columns:
+                raise ValueError(
+                    "Multiple register rows found for spin '{}' in subspace "
+                    "'{}', but no comment column is available to select the "
+                    "calibrated gate.".format(spin_name, subspace)
+                )
+            comments = (
+                rows['comment']
+                .fillna('')
+                .astype(str)
+                .str.lower()
+                .str.replace('_', ' ', regex=False)
+            )
+            calibrated_rows = rows[
+                comments.str.contains('calibrated gate', regex=False)
+            ]
+            if len(calibrated_rows) != 1:
+                raise ValueError(
+                    "Multiple register rows found for spin '{}' in subspace "
+                    "'{}'; expected exactly one with 'calibrated gate' in "
+                    "comment, found {}.".format(
+                        spin_name, subspace, len(calibrated_rows)
+                    )
+                )
+            rows = calibrated_rows
+
+        values = {
+            column: self._register_value(
+                rows, column, spin_name, subspace=subspace
+            )
+            for column in (
+                'ddrf_amp',
+                'ddrf_phase_inc',
+                'ddrf_tau',
+                'detuning', # TODO: use detuning or absolute frequency here? What is more stable in the long run?
+                            # Single nuclear spin transitions use the transition calculated from the Hamiltonian.
+                'n_rep_ddrf',
+            )
+        }
+        repetitions = values['n_rep_ddrf']
+        if repetitions <= 0 or not repetitions.is_integer():
+            raise ValueError(
+                "Register n_rep_ddrf for spin '{}' in subspace '{}' must be "
+                "a positive integer.".format(spin_name, subspace)
+            )
+        if 'dd_method' not in rows.columns:
+            raise ValueError(
+                "Register is missing 'dd_method' for spin '{}' in subspace "
+                "'{}'.".format(spin_name, subspace)
+            )
+        dd_methods = rows['dd_method'].dropna().astype(str).str.strip().unique()
+        if len(dd_methods) != 1 or not dd_methods[0]:
+            raise ValueError(
+                "Register has missing or inconsistent 'dd_method' for spin "
+                "'{}' in subspace '{}'.".format(spin_name, subspace)
+            )
+        values['n_rep_ddrf'] = int(repetitions)
+        values['dd_method'] = dd_methods[0]
+        return values
+
+    @staticmethod
+    def _create_spin_hamiltonian(magnet_field, spin_number, zero_field_splitting,
+                                 gamma_factors, quadrupole_couplings):
+        return SpinHam(
+            magnet_field=magnet_field,
+            electron_spin=spin_number,
+            D=zero_field_splitting,
+            gamma=gamma_factors,
+            qp=quadrupole_couplings,
+        )
+
+    @staticmethod
+    def _spin_hyperfine_tensor(spin_name, hf_zz, hf_transverse):
+        hft = np.zeros((3, 3))
+        hft[2, 2] = hf_zz
+        if spin_name == '29si': # use Axx in case of 29Si
+            hft[0, 0] = hf_transverse
+            hft[1, 1] = hf_transverse
+        else: # use Azx for weakly coupled spins
+            hft[2, 0] = hf_transverse
+        return np.matrix(hft)
 
     def set_h_diag(self):
-        self.nvham = NVHam(magnet_field={'z': self.current_magnetic_field},
-                           n_type=None, nitrogen_levels=[],
-                           electron_levels=[0,1,2,3],
-                        #    electron_levels=range(len(self.e_transitions)),
-                           gamma=self.g_factors,
-                           qp=self.qp, hf_para_n=self.hf_para_n,
-                           hf_perp_n=self.hf_perp_n)
+        self.nvham = self._create_spin_hamiltonian(
+            magnet_field={'z': self.current_magnetic_field},
+            spin_number=self._spin_number,
+            zero_field_splitting=self.zero_field_splitting,
+            gamma_factors=self.g_factors,
+            quadrupole_couplings=self.qp,
+        )
         for c13 in self.c13_list:
-            self.nvham.add_spin(np.matrix(np.diag([self.hf_perp_n[c13], self.hf_perp_n[c13], self.hf_para_n[c13]])), 
-                                self.nvham.h_13c(), [0, 1])
+            self.nvham.add_spin(
+                hft=self._spin_hyperfine_tensor(
+                    spin_name=c13,
+                    hf_zz=self.hf_para_n[c13],
+                    hf_transverse=self.hf_perp_n[c13],
+                ),
+                h_ns=self.nvham.h_13c(),
+                nslvl_l=[0, 1],
+            )
 
         for si29 in self.si29_list:
             self.nvham.add_spin(
-                hft=np.matrix(np.diag([self.hf_perp_n[si29], self.hf_perp_n[si29], self.hf_para_n[si29]])),
+                hft=self._spin_hyperfine_tensor(
+                    spin_name=si29,
+                    hf_zz=self.hf_para_n[si29],
+                    hf_transverse=self.hf_perp_n[si29],
+                ),
                 h_ns=self.nvham.h_29si(),
                 nslvl_l=[0, 1])
 
@@ -1805,11 +2236,13 @@ class TransitionTracker(LogicBase):
     def load_transitions(self):
         self.transitions = [] # nuclear transitions
         for key, val in self.ntd.items():
+            # Transition tuples advance a basis index (m -> m-1); tracker
+            # frequencies use increasing m, so reverse E(target) - E(source).
             self.transitions.append(
                 Transition(
                     parent=self,
                     name=key,
-                    current_frequency=-get_transition_frequency(h_diag=self.h_diag, dims=self.nvham.dims, transition=val) # FIXME why is the negative sign needed?
+                    current_frequency=-get_transition_frequency(h_diag=self.h_diag, dims=self.nvham.dims, transition=val)
                 )
             )
 
@@ -1828,12 +2261,100 @@ class TransitionTracker(LogicBase):
                 if len(f.split('.')) > 2:
                     raise Exception('Error: floating point values or any other reason to have points in the filename other than for the file extension may not a good idea. {}'.format(f))
                 self.rabi_parameters[f.split('.')[0]] = RabiParametersStatic(filepath=os.path.join(self.log_folder, f), transition_name='e_rabi')
-        for t in self.transitions:
-            if any([n in t.name for n in ['13c13', '13c6', '13c-5', '13c-6']]) and not 'ms0' in t.name:
-                t_name = "13c ms0"
-            else:
-                t_name = t.name
-            self.rabi_parameters[t.name] = RabiParametersStatic(filepath=os.path.join(self.log_folder, "{}_rabi.dat".format(t_name)), transition_name=t.name)
+
+    def load_gate_parameters(self):
+        self.gate_parameters = {}
+        for transition in self.electron_gate_transitions:
+            filepath = self._electron_gate_calibration_filepath(transition)
+            if os.path.isfile(filepath):
+                self.gate_parameters[transition] = GateParameters(filepath)
+
+    def _electron_gate_calibration_filepath(self, transition):
+        if transition not in self.electron_gate_transitions:
+            raise ValueError(
+                "Unknown electron transition '{}'; expected one of {}."
+                .format(transition, ', '.join(self.electron_gate_transitions))
+            )
+        if self._awg is None:
+            raise RuntimeError(
+                'Cannot locate electron gate calibrations without the AWG output amplitude.'
+            )
+        output_amplitude = self._awg.mcas_dict.awgs['2g'].ch[1].output_amplitude
+        prefix = 'e_gate_ou{:.0f}deg-'.format(1000 * output_amplitude)
+        return os.path.join(self.log_folder, prefix + transition + '.dat')
+
+    def save_gate_calibration(
+        self, electron_transition, pi_amp, pi2_amp, gate_time=None, date=None
+    ):
+        """Append measured electron pi/pi2 amplitudes to the transition log."""
+        filepath = self._electron_gate_calibration_filepath(electron_transition)
+        if gate_time is None:
+            gate_time = self._e_gate_dur
+        if not hasattr(self, 'gate_parameters'):
+            self.gate_parameters = {}
+        parameters = self.gate_parameters.get(electron_transition)
+        if parameters is None or parameters.filepath != filepath:
+            parameters = GateParameters(filepath, create=True)
+        parameters.save_calibration(
+            gate_time=gate_time,
+            pi_amp=pi_amp,
+            pi2_amp=pi2_amp,
+            date=date,
+        )
+        self.gate_parameters[electron_transition] = parameters
+        return parameters
+
+    def _electron_gate_parameters(
+        self, ms_state, transition_index, gate_type
+    ):
+        if transition_index not in ('1', '2'):
+            raise ValueError(
+                "electron_transition_index must be '1' or '2' for DDRF gates."
+            )
+        electron_transition = ('L' if ms_state < 0 else 'R') + transition_index
+        if not hasattr(self, 'gate_parameters'):
+            self.load_gate_parameters()
+        if electron_transition not in self.gate_parameters:
+            raise FileNotFoundError(
+                "No electron gate calibration file found for transition '{}': {}."
+                .format(
+                    electron_transition,
+                    self._electron_gate_calibration_filepath(electron_transition),
+                )
+            )
+        electron_amp, electron_duration = self.gate_parameters[
+            electron_transition
+        ].parameters_for_gate(gate_type, self._e_gate_dur)
+        return {
+            'electron_transition': electron_transition,
+            'electron_amp': float(electron_amp),
+            'electron_duration': float(electron_duration),
+        }
+
+    def get_electron_pulse_parameters(
+        self, electron_state, gate_type, electron_transition_index='2'
+    ):
+        """Return the calibrated electron pulse and its frequency for a gate."""
+        if not isinstance(electron_state, str):
+            raise TypeError('electron_state must be a string.')
+        state = self._parse_electron_state(electron_state)
+        parameters = self._electron_gate_parameters(
+            state, electron_transition_index, gate_type
+        )
+        nuclear_state = {
+            spin.replace('si', 'Si').replace('c', 'C'): [0]
+            for spin in self.c13_list + self.si29_list
+        }
+        frequencies = np.asarray(
+            self.mfl(nuclear_state, ms_trans=parameters['electron_transition'][0]),
+            dtype=float,
+        )
+        if frequencies.size != 1 or not np.isfinite(frequencies[0]):
+            raise ValueError(
+                "Could not resolve one electron frequency for transition '{}'."
+                .format(parameters['electron_transition'])
+            )
+        return {'frequency': float(frequencies[0]), **parameters}
 
     def plot_rabi_parameters(self):
         idx = 0
@@ -2077,6 +2598,193 @@ class TransitionTracker(LogicBase):
 
     t = transition
 
+    @staticmethod
+    def _parse_electron_state(electron_state):
+        state = electron_state.strip().lower()
+        if state.startswith('ms'):
+            state = state[2:].strip()
+        try:
+            if '/' in state:
+                numerator, denominator = state.split('/', 1)
+                state_value = float(numerator) / float(denominator)
+            else:
+                state_value = float(state)
+        except (ValueError, ZeroDivisionError):
+            raise ValueError(
+                "Invalid electron state '{}'; expected a number such as '-1.5' "
+                "or a fraction such as '-3/2'.".format(electron_state)
+            )
+        if not np.isfinite(state_value):
+            raise ValueError('Electron state must be finite.')
+        return state_value
+
+    def get_nuclear_pulse_parameters(
+        self, qubit1, gateType=None, electron_state=None,
+        protect_electron_coherence=False, electron_transition_index=None
+    ):
+        """Return parameters for a nuclear X/Y or controlled DDRF gate.
+
+        ``qubit1`` is the target spin name,
+        and ``electron_state`` selects the register subspace. For DDRF gates,
+        ``electron_transition_index`` selects L1/L2 or R1/R2; the side is
+        selected from the sign of the electron state.
+        """
+        if not isinstance(qubit1, str):
+            raise TypeError('qubit1 must be a string.')
+        if not isinstance(gateType, str):
+            raise TypeError('gateType must be a string.')
+        if not isinstance(electron_state, str):
+            raise TypeError('electron_state must be a string.')
+        if not isinstance(protect_electron_coherence, bool):
+            raise TypeError('protect_electron_coherence must be a boolean.')
+        if (electron_transition_index is not None
+                and not isinstance(electron_transition_index, str)):
+            raise TypeError('electron_transition_index must be a string or None.')
+        if not qubit1.strip():
+            raise ValueError('qubit1 must not be empty.')
+
+        gates = {
+            'X(PI2)': (0.0, 1.0), # nuclear rotation, no electron protection
+            'X(PI)': (0.0, 2.0),
+            'Y(PI2)': (90.0, 1.0),
+            'Y(PI)': (90.0, 2.0),
+        }
+        ddrf_gates = {
+            'DDRFX(PI2)', # nuclear rotation, electron coherence protection
+            'DDRFX(PI)',
+            'DDRFY(PI2)',
+            'DDRFY(PI)',
+            'CDDRFX(PI2)', # conditional nuclear rotation, electron coherence protection
+            'CDDRFX(PI)',
+            'CDDRFY(PI2)',
+            'CDDRFY(PI)',
+        }
+        gate = gateType.strip().upper()
+        if gate not in gates and gate not in ddrf_gates:
+            raise ValueError(
+                "Unsupported nuclear gate '{}'; expected X(pi2), X(pi), "
+                'Y(pi), DDRFX(pi2), DDRFX(pi), DDRFY(pi2), DDRFY(pi), CDDRFX(pi2), CDDRFX(pi), CDDRFY(pi2), or CDDRFY(pi).'
+                .format(gateType)
+            )
+        if gate in {'CDDRFX(PI)', 'CDDRFY(PI)'}:
+            warnings.warn(
+                'The CDDRF pi gate is not calibrated; only the pi/2 gate is '
+                'properly calibrated.',
+                UserWarning,
+                stacklevel=2,
+            )
+        ms_state = self._parse_electron_state(electron_state)
+        requested_spin = self._register_spin_name(
+            self.correct_transition_name(qubit1.strip())
+        ).lower()
+        matching_transitions = [
+            transition
+            for transition in self.transitions
+            if self._register_spin_name(transition.nuc).lower() == requested_spin
+            and float(transition.ms_state) == ms_state
+        ]
+        if not matching_transitions:
+            raise ValueError(
+                "No calculated transition found for nuclear spin '{}' in "
+                "electron state '{}'.".format(qubit1, electron_state)
+            )
+        if len(matching_transitions) > 1:
+            raise ValueError(
+                "More than one calculated transition found for nuclear spin "
+                "'{}' in electron state '{}'.".format(qubit1, electron_state)
+            )
+
+        transition = matching_transitions[0]
+        if gate in ddrf_gates:
+            # This returns the electron and nuclear parameter
+            # for DDRF-type gates. the nuclear parameters are 
+            # nested from registered_ddrf_parameters
+            return {
+                'frequency': float(transition.current_frequency),
+                **self._registered_ddrf_parameters(
+                    transition.nuc,
+                    self._register_subspace(transition.ms_state),
+                ),
+                **self._electron_gate_parameters(
+                    ms_state,
+                    electron_transition_index,
+                    '(PI)',
+                ),
+            }
+
+        # A regular RF pulse does not protect electron coherence.
+        if not protect_electron_coherence:
+            rabi = self._registered_rabi_parameters(transition.name)
+            phase, duration_factor = gates[gate]
+            return {
+                'frequency': float(transition.current_frequency),
+                'amplitude': float(rabi.pi2_amp),
+                'phase': float(phase),
+                'duration': float(rabi.pi2_dur * duration_factor),
+            }
+        else:
+            raise NotImplementedError(
+                "Nuclear gates with electron coherence protection are not "
+                "implemented in this version of TransitionTracker."
+            )
+
+    def get_available_gates(
+        self, electron_state='-1.5', electron_transition_index='2'
+    ):
+        """Return calibrated single- and two-qubit gates for active spins.
+
+        Strongly coupled 29Si spins are excluded. Single-qubit entries list
+        X/Y pi and pi/2 gates; two-qubit entries list calibrated CDDRF pi/2
+        gates.
+        """
+        if not isinstance(electron_state, str):
+            raise TypeError('electron_state must be a string.')
+        if electron_transition_index not in ('1', '2'):
+            raise ValueError("electron_transition_index must be '1' or '2'.")
+        self._parse_electron_state(electron_state)
+
+        single_qubit_gates = ('X(PI2)', 'X(PI)', 'Y(PI2)', 'Y(PI)')
+        two_qubit_gates = ('CDDRFX(PI2)', 'CDDRFY(PI2)', 'CDDRFX(PI)', 'CDDRFY(PI)')
+        available = {
+            'e': {'single_qubit': [], 'two_qubit': []},
+        }
+
+        def is_calibrated(spin, gate, is_electron=False):
+            try:
+                if is_electron:
+                    self.get_electron_pulse_parameters(
+                        electron_state, gate, electron_transition_index
+                    )
+                else:
+                    self.get_nuclear_pulse_parameters(
+                        spin,
+                        gateType=gate,
+                        electron_state=electron_state,
+                        electron_transition_index=electron_transition_index,
+                    )
+            except (FileNotFoundError, ValueError):
+                return False
+            return True
+
+        for gate in single_qubit_gates:
+            if is_calibrated('e', gate, is_electron=True):
+                available['e']['single_qubit'].append(gate)
+
+        for spin in self.spin_name_list[1:]:
+            spin_name = str(spin).strip()
+            if spin_name.lower().startswith('29si'):
+                continue
+            spin_gates = {'single_qubit': [], 'two_qubit': []}
+            for gate in single_qubit_gates:
+                if is_calibrated(spin_name, gate):
+                    spin_gates['single_qubit'].append(gate)
+            for gate in two_qubit_gates:
+                if is_calibrated(spin_name, gate):
+                    spin_gates['two_qubit'].append(gate)
+            available[spin_name] = spin_gates
+
+        return available
+
     def change_transition_frequency(self, fd, current_magnetic_field=None, test_mode=False):
         """
         all transition frequencies are defined from lower to higher angular momentum, i.e. 14N+1 mS0 is transition from 14N0 to 14N+1 in ms0
@@ -2221,6 +2929,12 @@ class TransitionTracker(LogicBase):
 
     def get_rabi_parameter(self, name, **kwargs):
         name = self.correct_transition_name(name)
+        register_rabi = self._registered_rabi_parameters(name)
+        if register_rabi is not None:
+            if not kwargs:
+                return register_rabi
+            return RabiParametersSingle(rp=register_rabi, **kwargs)
+
         # Javid added this to make sure we don't use wrong transition with old scripts
         # Or another bad case - one used old calibration sript, so that everything ws saved in wrong file
         if name =='e_rabi_ou350deg-90':
@@ -2241,17 +2955,21 @@ class TransitionTracker(LogicBase):
         return RabiParametersSingle(rp=self.rabi_parameters[name], tni=tni, **kwargs)
 
     def rp(self, name, **kwargs):
-        if len(kwargs) == 0:
-            return self.rabi_parameters[name]
-        elif (len(kwargs) == 1 and 'mixer_deg' in kwargs):
+        if len(kwargs) == 1 and 'mixer_deg' in kwargs:
             return self.rabi_parameters['e_rabi_ou{:.0f}deg{}'.format(
                 1000*self._awg.mcas_dict.awgs['2g'].ch[1].output_amplitude,
                 kwargs['mixer_deg'])]
-        else:
-            return self.get_rabi_parameter(name, **kwargs)
+        if len(kwargs) == 0:
+            register_rabi = self._registered_rabi_parameters(name)
+            if register_rabi is not None:
+                return register_rabi
+            return self.rabi_parameters[name]
+        return self.get_rabi_parameter(name, **kwargs)
         
     def RP(self,name,**kwargs):
         rp=self.rp(name,**kwargs)
+        if isinstance(rp, RegisterRabiParameters):
+            rp = RabiParametersSingle(rp=rp, amp=rp.pi2_amp)
         wrapped=RPWrapper(rp)
         return wrapped
 
@@ -2290,8 +3008,6 @@ class TransitionTracker(LogicBase):
             return self.hf_para_n[typ.split('_')[0].lower()]
 
     def mfl(self, td, mw_mixing_frequency_L=None, ms_trans='L'):
-        #TODO: update ms from NV to V2
-        # TODO add the possibility to add the hyperfine of 29Si and 13C to the mfl calculation
         """
 
         :param td: dict

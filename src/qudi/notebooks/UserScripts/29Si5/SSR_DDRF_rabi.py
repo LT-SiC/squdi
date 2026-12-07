@@ -57,7 +57,7 @@ def ret_ret_mcas(pdc):
             amp, pi_dur, pi2_dur = sna.get_hardcoded_e_values_for_control(transition,fast=True)
 
             # def electron rabi
-            def cnot(amp, dur, freq):
+            def e_gate(amp, dur, freq):
                 mcas.asc(length_mus=E.round_length_mus_to_x_multiple_ps(0.256), gateMW=True)
                 sna.electron_rabi(
                     mcas,
@@ -69,7 +69,7 @@ def ret_ret_mcas(pdc):
                     mixer_deg=[-90]
                 )
 
-            def rf_pulse(freq, amp=None, dur=None, phase=0):
+            def n_gate(freq, amp=None, dur=None, phase=0):
                 amp = si1_amp if amp is None else amp
                 mcas.asc(length_mus=E.round_length_mus_to_x_multiple_ps(1), name='RFSafetyWait1', gateRF = True)
                 if dur is None:

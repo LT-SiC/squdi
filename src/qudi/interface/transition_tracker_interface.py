@@ -92,6 +92,19 @@ class TransitionTrackerInterface(Base):#metaclass=InterfaceMetaclass):
         def rp(self, name, **kwargs):
                 pass
 
+        def get_nuclear_pulse_parameters(
+                self, qubit1, gateType=None, electron_state=None,
+                protect_electron_coherence=False, electron_transition_index=None):
+                pass
+
+        def get_electron_pulse_parameters(
+                self, electron_state, gate_type, electron_transition_index='2'):
+                pass
+
+        def get_available_gates(
+                self, electron_state='-1.5', electron_transition_index='2'):
+                pass
+
 
         def get_f(self, typ):
                 pass

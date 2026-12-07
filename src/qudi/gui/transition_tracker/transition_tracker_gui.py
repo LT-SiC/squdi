@@ -39,6 +39,35 @@ QUDI_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 def nowstr():
     return datetime.datetime.now().strftime('%Y%m%d-h%Hm%Ms%S')
 
+
+class CopyableTableWidget(QTableWidget):
+    def keyPressEvent(self, event):
+        if event.matches(QtGui.QKeySequence.StandardKey.Copy):
+            selected_indexes = self.selectedIndexes()
+            if selected_indexes:
+                min_row = min(index.row() for index in selected_indexes)
+                max_row = max(index.row() for index in selected_indexes)
+                min_column = min(index.column() for index in selected_indexes)
+                max_column = max(index.column() for index in selected_indexes)
+                selected_cells = {
+                    (index.row(), index.column()) for index in selected_indexes
+                }
+                rows = []
+                for row in range(min_row, max_row + 1):
+                    cells = []
+                    for column in range(min_column, max_column + 1):
+                        item = self.item(row, column)
+                        cells.append(
+                            item.text()
+                            if (row, column) in selected_cells and item is not None
+                            else ''
+                        )
+                    rows.append('\t'.join(cells))
+                QApplication.clipboard().setText('\n'.join(rows))
+                return
+        super().keyPressEvent(event)
+
+
 class CouplingTabWidget(QtWidgets.QTabWidget):
     def __init__(self, tt):
         super().__init__()
@@ -1104,6 +1133,15 @@ class window(QtWidgets.QMainWindow):
         # Load it
 
         load_ui(ui_file, self)
+        placeholder = self.summary_table
+        layout = placeholder.parentWidget().layout()
+        index = layout.indexOf(placeholder)
+        layout.removeWidget(placeholder)
+        self.summary_table = CopyableTableWidget(placeholder.parentWidget())
+        self.summary_table.setObjectName('summary_table')
+        layout.insertWidget(index, self.summary_table)
+        layout.setStretch(layout.indexOf(self.tabWidget), 1)
+        placeholder.deleteLater()
 
 class TransitionTrackerGui(GuiBase):
     transition_tracker_logic = Connector(interface="TransitionTracker") #class name
@@ -1113,9 +1151,28 @@ class TransitionTrackerGui(GuiBase):
         self._transition_tracker = self.transition_tracker_logic()
 
         self._mw.setObjectName("window")
-        self._mw.resize(760, 793)
+        self._mw.resize(1200, 880)
         self._mw.setWindowOpacity(1.0)
         self._mw.setAutoFillBackground(False)
+        self._mw.summary_table.setColumnCount(2)
+        self._mw.summary_table.setHorizontalHeaderLabels(["Parameter", "Value"])
+        self._mw.summary_table.verticalHeader().setVisible(False)
+        self._mw.summary_table.horizontalHeader().setSectionResizeMode(
+            0, QHeaderView.ResizeMode.ResizeToContents
+        )
+        self._mw.summary_table.horizontalHeader().setSectionResizeMode(
+            1, QHeaderView.ResizeMode.Stretch
+        )
+        self._mw.summary_table.setSelectionMode(
+            QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection
+        )
+        self._mw.summary_table.setSelectionBehavior(
+            QtWidgets.QAbstractItemView.SelectionBehavior.SelectItems
+        )
+        self._mw.summary_table.setEditTriggers(
+            QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers
+        )
+        self._mw.summary_table.setMaximumWidth(340)
         #self.button = QtWidgets.QPushButton('start')
         #self._mw.addItem(self.button)
         self.remove_next_script_button = QtWidgets.QPushButton(self._mw)
@@ -1188,17 +1245,22 @@ class TransitionTrackerGui(GuiBase):
         #TODO - clean the memory
 
     def update_gui_electron(self):
-        self._mw.current_local_oscillator_freq_text_field.setText("{:.3f}".format(self._transition_tracker.current_local_oscillator_freq))
-        self._mw.mw_mixing_frequency_L_text_field.setText("{:.3f}".format(self._transition_tracker.mw_mixing_frequency_L))
-        self._mw.mw_mixing_frequency_C_text_field.setText("{:.3f}".format(self._transition_tracker.mw_mixing_frequency_C))
-        self._mw.mw_mixing_frequency_R_text_field.setText("{:.3f}".format(self._transition_tracker.mw_mixing_frequency_R))
-        self._mw.zero_field_splitting_text_field.setText("{:.2f}".format(self._transition_tracker.zero_field_splitting))
-        self._mw.Bfield_text_field.setText("{:.9f}".format(self._transition_tracker.current_magnetic_field_vector[0]))
-        #self._mw.mw_transition_frequency_p1_text_field.setText("{:.10f}".format(self._transition_tracker.mw_transition_frequency_C))
-        self._mw.off_axis_B_field_text_field.setText("{:.9f}".format(self._transition_tracker.current_magnetic_field_vector[1]))
-        self._mw.ple_A2_text_field.setText("{:.9f}".format(self._transition_tracker.ple_A2))
-        self._mw.ple_A1_text_field.setText("{:.9f}".format(self._transition_tracker.ple_A1))
-        # self.ple_repump_text_field.setText("{:.10f}".format(self.ple_A1))
+        values = (
+            #("LO frequency", "{:.3f}".format(self._transition_tracker.current_local_oscillator_freq)),
+            ("B field", "{:.9f}".format(self._transition_tracker.current_magnetic_field_vector[0])),
+            ("Off-axis B field", "{:.9f}".format(self._transition_tracker.current_magnetic_field_vector[1])),
+            ("MW mixing L", "{:.3f}".format(self._transition_tracker.mw_mixing_frequency_L)),
+            ("MW mixing C", "{:.3f}".format(self._transition_tracker.mw_mixing_frequency_C)),
+            ("MW mixing R", "{:.3f}".format(self._transition_tracker.mw_mixing_frequency_R)),
+            ("Zero-field splitting (MHz)", "{:.2f}".format(self._transition_tracker.zero_field_splitting)),
+            ("PLE A1 (V)", "{:.9f}".format(self._transition_tracker.ple_A1)),
+            ("PLE A2 (V)", "{:.9f}".format(self._transition_tracker.ple_A2)),
+        )
+        table = self._mw.summary_table
+        table.setRowCount(len(values))
+        for row, (name, value) in enumerate(values):
+            table.setItem(row, 0, QTableWidgetItem(name))
+            table.setItem(row, 1, QTableWidgetItem(value))
 
 
     def update_gui_nuclear(self):
@@ -1220,15 +1282,9 @@ class TransitionTrackerGui(GuiBase):
         window.setWindowTitle(_translate("window", "Form"))
         self.remove_next_script_button.setText(_translate("window", "Remove next script"))
         self.set_stop_request_button.setText(_translate("window", "Set stop_request"))
-        self.current_local_oscillator_freq_label.setText(_translate("window", "current_local_oscillator_freq"))
-        self.current_local_oscillator_freq_label_2.setText(_translate("window", "current_local_oscillator_freq_p1"))
-        self.current_local_oscillator_freq_label_3.setText(_translate("window", "mw_mixing_frequency"))
-        self.current_local_oscillator_freq_label_4.setText(_translate("window", "mw_mixing_frequency_p1"))
-        self.current_local_oscillator_freq_label_5.setText(_translate("window", "mw_transition_frequency"))
-        self.current_local_oscillator_freq_label_6.setText(_translate("window", "mw_transition_frequency_p1"))
-        self.current_local_oscillator_freq_label_7.setText(_translate("window", "zero_field_splitting"))
-        self.ple_A2_label.setText(_translate("window", "PLE A2"))
-        self.ple_A1_label.setText(_translate("window", "PLE A1"))
+        self._mw.summary_table.setHorizontalHeaderLabels(
+            [_translate("window", "Parameter"), _translate("window", "Value")]
+        )
 
 
 #from logic.qudip_enhanced.qutip_enhanced.qtgui.custom_widgets import QTableWidgetEnhancedDrop

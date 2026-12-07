@@ -51,7 +51,7 @@ class StudioHTTPServer(ThreadingHTTPServer):
 def create_server(
     port: int = 8765,
     on_qasm_export: Callable[[dict, str], None] | None = None,
-    on_setup_export: Callable[[str, str], None] | None = None,
+    on_setup_export: Callable[[dict, str, str], str | None] | None = None,
 ) -> StudioHTTPServer:
     """Create, but do not start, the frontend/API server on IPv4 loopback."""
 
@@ -117,15 +117,28 @@ def create_server(
 
             if fmt == "qasm" and on_qasm_export is not None:
                 on_qasm_export(circuit, code)
+            setup_file = None
             if (
                 fmt in {"qasm", "qiskit"}
                 and payload.get("action") == "setup"
                 and on_setup_export is not None
             ):
-                on_setup_export(code, fmt)
+                try:
+                    setup_file = on_setup_export(circuit, code, fmt)
+                except (CircuitError, ValueError, TypeError, KeyError, OSError, RuntimeError) as error:
+                    LOGGER.exception("Circuit Studio setup export failed")
+                    self.send_json(400, {"error": str(error)})
+                    return
+            response = {
+                "circuit": circuit,
+                "code": code,
+                "summary": summarize(circuit),
+            }
+            if setup_file is not None:
+                response["setup_file"] = setup_file
             self.send_json(
                 200,
-                {"circuit": circuit, "code": code, "summary": summarize(circuit)},
+                response,
             )
 
         def log_message(self, format_string: str, *args) -> None:

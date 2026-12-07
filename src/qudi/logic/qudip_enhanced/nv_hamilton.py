@@ -303,13 +303,13 @@ class SpinHam(NVHam):
     By default, the zero-field splitting is 2870 MHz for S=1 (NV), 35 MHz for
     S=3/2 (V2), and zero for S=1/2. Supply ``D`` to override or track it.
 
-    Example: a V2 center with a Si1 nuclear spin::
+    Example: a V2 center with a 29si nuclear spin::
 
         ham = SpinHam(
             magnet_field={'z': 0.5, 'y': 0.0001},
             electron_spin=1.5,
             electron_levels=[1.5, 0.5],
-            n_type='Si1',
+            n_type='29si',
             nuclear_levels=[0, 1],
         )
         evals, evecs = ham.h_nv.eigenstates()
@@ -380,7 +380,7 @@ class SpinHam(NVHam):
         if n_type is None:
             return None
         if not isinstance(n_type, str) or n_type.lower() not in cls._NUCLEAR_ALIASES:
-            raise ValueError("n_type must be 'n14', 'n15', 'Si1', or None.")
+            raise ValueError("n_type must be 'n14', 'n15', '29si', or None.")
         return cls._NUCLEAR_ALIASES[n_type.lower()]
 
     @classmethod
