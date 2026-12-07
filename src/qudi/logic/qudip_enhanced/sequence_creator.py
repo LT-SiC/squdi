@@ -1055,7 +1055,7 @@ class DDRF(Arbitrary):
         # first and last tau only have half duration. 1/8 period + 2/8 period due to pi/2 pulse at start and pi pulse at end.
         edge_tau = tau - self.e_gate_dur
         #edge_tau = tau / 2. - 3/8*self.rabi_period
-        central_tau = tau - self.e_gate_dur / 2
+        central_tau = tau - self.e_gate_dur / 2 # TODO: is tau or 2*tau between the pi pulses?
         return np.array([edge_tau] + [central_tau*2 for _ in range(self.number_of_pi_pulses - 1)] + [edge_tau])
 
     def phases_rf_list(self):

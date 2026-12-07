@@ -4582,7 +4582,7 @@ def ddrf(
 
     The keyword API requires ``e_gate_dur``, ``mw_amp`` (pi), and
     ``mw_pi2_amp`` (pi/2). Old positional callers are temporarily adapted;
-    their pi/2 amplitude defaults to their existing ``mw_amp``.
+    their pi/2 amplitude defaults to their pi amplitude.
     """
     legacy_names = (
         'pi_dur', 'pi2_dur', 'detuning', 'bath_freq', 'tau',
@@ -4620,11 +4620,16 @@ def ddrf(
         ):
             if value is not None:
                 legacy_values.setdefault(name, value)
-        missing = [name for name in legacy_names if name not in legacy_values]
-        if missing:
+        required_legacy = tuple(
+            name for name in legacy_names if name != 'pi2_dur'
+        )
+        missing_legacy = [
+            name for name in required_legacy if name not in legacy_values
+        ]
+        if missing_legacy:
             raise TypeError(
                 'Missing legacy sna.ddrf arguments: {}.'
-                .format(', '.join(missing))
+                .format(', '.join(missing_legacy))
             )
         e_gate_dur = legacy_values['pi_dur']
         detuning = legacy_values['detuning']
@@ -4777,9 +4782,14 @@ def waveform_ddrf(mcas,
     if len(mw) and pi2_2:
         pi2_indices.add(len(mw) - 1)
     #print("single tau ", real_tau, "actual tau", rf[:,0], "diff", rf[:,0]-real_tau)
-    if len(rf) and np.any(real_tau - rf[:, 0] < 0):
+    rf_interval_limits = np.full(len(rf), 2 * real_tau, dtype=float)
+    if len(rf):
+        rf_interval_limits[0] = real_tau
+        rf_interval_limits[-1] = real_tau
+    if len(rf) and np.any(rf[:, 0] > rf_interval_limits):
         raise ValueError(
-            'DDRF tau must be at least as long as every RF pulse.'
+            'DDRF RF pulse exceeds its available interval: edge pulses must '
+            'be no longer than tau and interior pulses no longer than 2*tau.'
         )
 
     #print("DDRF")
@@ -4793,9 +4803,6 @@ def waveform_ddrf(mcas,
     
     for k, step in enumerate(seq.sequence_steps):
         idx = int(step[1]) - 1
-
-        #print("idx",idx,MW_phase_increment)
-        #print(step,mw[idx, 2])
         if step[0] == 'mw':  
             erabi(mcas,
                   freq=mw_freq,
@@ -4803,16 +4810,12 @@ def waveform_ddrf(mcas,
                   amp=mw_pi2_amp if idx in pi2_indices else mw_amp,
                   phase=mw[idx, 2] + global_mw_phase+idx*MW_phase_increment,)
         elif step[0] == 'rf':
-
             length=rf[idx, 0]
-            #print("rf idx",idx,MW_phase_increment)
             multiplier=1
             if measurements and measurements[0]==idx:
                 multiplier=measurements[1]
                 finish=True
                 padding=False
-
-            #print(multiplier)
             nrabi(mcas,
                   freq=rf_freq,
                   length=length*multiplier,

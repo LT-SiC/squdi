@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import math
 import json
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stdout
+import io
 from pathlib import Path
 import sys
 import tempfile
@@ -195,6 +196,51 @@ class McasCompilerTests(unittest.TestCase):
                 )
             self.assertEqual(amplitudes, expected)
 
+    def test_waveform_checks_edge_and_interior_rf_intervals_separately(self):
+        class FakeSequence:
+            sequence_steps = []
+
+            def __init__(self, rf_durations):
+                self.rf = np.array([
+                    [duration, 1.0, 0.0] for duration in rf_durations
+                ])
+
+            def times_fields_aphi(self, name):
+                if name == 'rf':
+                    return self.rf
+                return np.empty((0, 3))
+
+        base_durations = [41.602] + [84.546] * 7 + [41.602]
+
+        def render(rf_durations):
+            with redirect_stdout(io.StringIO()):
+                operations.sna.waveform_ddrf(
+                    object(),
+                    FakeSequence(rf_durations),
+                    global_mw_phase=0.0,
+                    mw_freq=130.0,
+                    rf_freq=8.2,
+                    mw_amp=0.7,
+                    mw_pi2_amp=0.35,
+                    rf_amp=0.5,
+                    MW_phase_increment=0.0,
+                    real_tau=42.6,
+                    padding=False,
+                    measurements=[],
+                    pi2_1=True,
+                    pi2_2=True,
+                )
+
+        render(base_durations)
+
+        too_long_edge = list(base_durations)
+        too_long_edge[0] = 42.601
+        too_long_interior = list(base_durations)
+        too_long_interior[1] = 85.201
+        for durations in (too_long_edge, too_long_interior):
+            with self.assertRaisesRegex(ValueError, 'available interval'):
+                render(durations)
+
     def test_legacy_ddrf_calls_use_shared_duration_with_a_warning(self):
         with ExitStack() as patches:
             ddrf_sequence = patches.enter_context(
@@ -383,6 +429,117 @@ class McasCompilerTests(unittest.TestCase):
             ],
         )
 
+    def test_readout_selects_one_spin_then_always_checks_charge(self):
+        parameters = {
+            'electron_state': '-3/2',
+            'frequencies': {'L': (130.0, 131.0), 'R': (140.0, 141.0)},
+            'electron_parameters': {
+                '1': {
+                    'pi2_amplitude': 0.42,
+                    'e_gate_dur': 0.128,
+                },
+            },
+            'readout_parameters': {
+                '2': {
+                    'left_amplitude': 0.4,
+                    'right_amplitude': 0.3,
+                    'pi_duration': 0.128,
+                },
+            },
+            'si_bath': 10.1,
+            'weak_spins': [{
+                'name': 'si3',
+                'parameters': {
+                    '1': {
+                        'electron_amp': 0.61,
+                        'detuning': 0.04,
+                        'bath_frequency': 10.1,
+                        'ddrf_tau': 22.0,
+                        'n_rep_ddrf': 2,
+                        'dd_method': 'knillpi',
+                        'ddrf_amp': 0.52,
+                        'ddrf_phase_inc': 0.3,
+                        'increment_key': 'ddrf_rep_increment_si3_1',
+                    },
+                },
+            }],
+        }
+        iterator = {
+            'state': '-3/2',
+            'init_nuc_state': '1',
+            'spin_to_read': 'e',
+            't_read': 4.096,
+            'n_ssr2': 3000,
+            'MW_pi2_2_added_phase': 0.1,
+            'ddrf_rep_increment_si3_1': 0.25,
+        }
+
+        class FakeMcas:
+            def __init__(self, events):
+                self.events = events
+
+            def start_new_segment(self, *args, **kwargs):
+                self.events.append('segment')
+
+            def asc(self, **kwargs):
+                if kwargs.get('name') == 'Si1Readout':
+                    self.events.append('si1_transfer')
+
+        for selected_spin, expected_events in (
+            ('e', ['segment', 'si1_transfer', 'ssr_1', 'ssr_2']),
+            (
+                'si3',
+                ['cddrf', 'segment', 'si1_transfer', 'ssr_1', 'ssr_2'],
+            ),
+        ):
+            events = []
+            iterator['spin_to_read'] = selected_spin
+            mcas = FakeMcas(events)
+            with ExitStack() as patches:
+                cddrf = patches.enter_context(
+                    patch.object(
+                        operations, 'cddrf_gate',
+                        side_effect=lambda *args, **kwargs: events.append(
+                            'cddrf'
+                        ),
+                    )
+                )
+                patches.enter_context(
+                    patch.object(
+                        operations.sna,
+                        'get_hardcoded_si1_values',
+                        return_value=(8.5, 0.9, 60.0, 30.0),
+                    )
+                )
+
+                def record_ssr(*args, **kwargs):
+                    events.append('ssr_{}'.format(kwargs['step_idx']))
+
+                ssr = patches.enter_context(
+                    patch.object(operations.sna, 'ssr', side_effect=record_ssr)
+                )
+                operations.readout_system(
+                    mcas, object(), iterator, parameters
+                )
+            self.assertEqual(events, expected_events)
+            self.assertEqual(
+                [call.kwargs['step_idx'] for call in ssr.call_args_list],
+                [1, 2],
+            )
+            self.assertEqual(
+                [call.kwargs['nuc'] for call in ssr.call_args_list],
+                ['29si', 'charge_state'],
+            )
+            self.assertEqual(
+                ssr.call_args_list[0].kwargs['repetitions'], 3000
+            )
+            self.assertEqual(cddrf.call_count, int(selected_spin != 'e'))
+            if selected_spin == 'si3':
+                self.assertEqual(cddrf.call_args.args[-1], 0.5)
+                self.assertEqual(
+                    cddrf.call_args.kwargs['mw_pi2_2_added_phase'], 0.1
+                )
+
     def test_single_qubit_gates_use_electron_and_dynamic_nuclear_mapping(self):
         tracker = FakeTransitionTracker()
         compiler = McasTranslator(tracker)
@@ -530,10 +687,16 @@ class McasCompilerTests(unittest.TestCase):
 
         initialization_call = generated.index('op.initialize_system(')
         circuit_gate_call = generated.index('op.n_gate(')
+        readout_call = generated.index('op.readout_system(')
         self.assertLess(initialization_call, circuit_gate_call)
+        self.assertLess(circuit_gate_call, readout_call)
         self.assertIn("('init_time', [200]),", generated)
         self.assertIn("('t_read', [4.096]),", generated)
         self.assertIn("('n_ssr1', [1500]),", generated)
+        self.assertIn("('n_ssr2', [1500]),", generated)
+        self.assertIn(
+            "('spin_to_read', ['e', 'si3', '13c2']),", generated
+        )
         self.assertIn("('n_vals', [500]),", generated)
         self.assertIn("('ddrf_rep_increment_si3_1', [0.25]),", generated)
         self.assertIn('import qudi.logic.compiler_mcas_qiskit.operation_definitions.operations as op', generated)
