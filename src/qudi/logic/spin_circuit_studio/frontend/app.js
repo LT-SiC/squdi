@@ -1,4 +1,4 @@
-/* SiC Circuit Studio v0.3.3 — dependency-free editor, no laboratory hardware calls. */
+/* SiC Circuit Studio v0.4.1 — dependency-free editor, no laboratory hardware calls. */
 'use strict';
 const $ = id => document.getElementById(id);
 const PI = Math.PI;
@@ -58,47 +58,57 @@ let cid = 1, circuit = {version:2,qubits:2,columns:12,gates:[]};
 let selectedId = null, paletteSelection = null, history = [], future = [], dragging = null, dragHandled = false, skipClick = false, timer = null, exportSeq = 0, outputCode='';
 const getGate = id => circuit.gates.find(g => g.id===id);
 const snapshot = () => JSON.stringify(circuit);
+function localQasmFilename(now=new Date()){
+ const p=(n,w=2)=>String(n).padStart(w,'0');
+ const stamp=`${now.getFullYear()}${p(now.getMonth()+1)}${p(now.getDate())}_${p(now.getHours())}${p(now.getMinutes())}${p(now.getSeconds())}_${p(now.getMilliseconds(),3)}`;
+ return `setup_${stamp}.qasm`;
+}
 function message(msg){$('status').textContent = msg;}
 function remember(){try{localStorage.setItem('sic-circuit-studio-v2',snapshot());}catch{}}
 function historyPush(){history.push(snapshot());if(history.length>80)history.shift();future=[];}
 function newId(){return cid++;}
 function route(page){
- $('page-home').classList.toggle('hidden',page!=='home');$('page-editor').classList.toggle('hidden',page!=='editor');$('page-measurement').classList.toggle('hidden',page!=='measurement');
+ for(const name of ['home','editor','expert','measurement'])$('page-'+name).classList.toggle('hidden',page!==name);
  document.querySelectorAll('[data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===page));
  $('site-menu').open=false;
- location.hash=page==='editor'?'editor':page==='measurement'?'measurement':'workspace';
+ location.hash=page==='editor'?'editor':page==='expert'?'expert':page==='measurement'?'measurement':'workspace';
  if(page==='editor'){render();compile();setTimeout(()=>render(),30);} if(page==='measurement'){ensureScan();refreshMeasurementCode();renderRegister();}
 }
+function pageFromHash(){return ['editor','expert','measurement'].includes(location.hash.slice(1))?location.hash.slice(1):'home';}
 function setTheme(pref){
  const dark=pref==='dark'||(pref==='auto'&&window.matchMedia('(prefers-color-scheme: dark)').matches);
  document.documentElement.dataset.theme=dark?'dark':'light';$('theme').value=pref;try{localStorage.setItem('sic-theme',pref);}catch{}
 }
 function createPalette(){
- function addGate(parent,spec){
+ const ribbon=$('gate-ribbon-palette');
+ function addGate(spec,section){
   const b=document.createElement('button');b.type='button';b.className='palette-gate';b.draggable=true;
-  b.dataset.family=family(spec.type);
-  b.innerHTML=`<span class="symbol">${isAngle(spec.type)?gateLabel({type:spec.type,axis:spec.axis||'x',angle:PI/2,sign:1}):spec.title}</span>${spec.type==='ddrf'?'<span class="ddrf-warning" title="Confirm which electron spin state corresponds to + / − with Erik." aria-label="DDRF sign convention requires confirmation">!</span>':''}`;
+  b.dataset.family=family(spec.type);b.dataset.section=section;
+  b.innerHTML=`<span class="symbol">${isAngle(spec.type)?gateLabel({type:spec.type,axis:spec.axis||'x',angle:PI/2,sign:1}):spec.title}</span>${spec.type==='ddrf'?'<span class="ddrf-warning" title="Confirm electron-state-dependent rotation sign with Erik." aria-label="DDRF sign convention requires confirmation">!</span>':''}`;
   b.title=GATE_INFO[spec.type]||spec.title;
   b.setAttribute('aria-label',`${spec.title}: ${GATE_INFO[spec.type]||''}`);
   b.addEventListener('click',()=>{paletteSelection=spec;updatePalette();message(`${spec.title}: click a circuit slot to place.`);});
   b.addEventListener('dragstart',e=>{dragging={kind:'palette',spec};dragHandled=false;e.dataTransfer.effectAllowed='copy';e.dataTransfer.setData('text/plain','gate');});
   b.addEventListener('dragend',()=>{dragging=null;dragHandled=false;});
-  parent.appendChild(b);b.dataset.key=`${spec.type}-${spec.axis||''}`;
+  ribbon.appendChild(b);b.dataset.key=`${spec.type}-${spec.axis||''}`;
  }
- for(const group of ['native','ddrf'])groups[group].forEach(spec=>addGate($(group+'-palette'),spec));
- const standard=$('standard-palette');standard.classList.add('standard-library');
- STANDARD_SECTIONS.forEach(([title,types])=>{
-  const section=document.createElement('div');section.className='gate-subsection';
-  const header=document.createElement('h4');header.textContent=title;section.appendChild(header);
-  const list=document.createElement('div');list.className='gate-palette';
-  types.forEach(t=>addGate(list,groups.standard.find(item=>item.type===t)));
-  section.appendChild(list);standard.appendChild(section);
- });
+ groups.native.forEach(spec=>addGate(spec,'native'));
+ groups.ddrf.forEach(spec=>addGate(spec,'ddrf'));
+ const sections={'Pauli & basis':'pauli','Phase & inverse':'phase','Square-root':'sqrt','Controlled & exchange':'controlled','Measurement & timing':'measurement'};
+ STANDARD_SECTIONS.forEach(([title,types])=>types.forEach(t=>addGate(groups.standard.find(g=>g.type===t),sections[title])));
  const select=$('setting-type');
  [['Spin rotations',groups.native],['DDRF control',[{type:'ddrf',title:'DDRF'}]],...STANDARD_SECTIONS.map(([label,types])=>[label,types.map(t=>groups.standard.find(g=>g.type===t))])].forEach(([label,entries])=>{
   const optgroup=document.createElement('optgroup');optgroup.label=label;
   entries.forEach(item=>{const opt=document.createElement('option');opt.value=item.type;opt.textContent=item.type==='rx'?'Rx':item.type==='ry'?'Ry':item.title.replace(/<[^>]*>/g,'');optgroup.appendChild(opt);});select.appendChild(optgroup);
  });
+ document.querySelectorAll('.ribbon-filter').forEach(button=>button.addEventListener('click',()=>setPaletteSection(button.dataset.section)));
+ $('ribbon-prev').onclick=()=>$('ribbon-scroll').scrollBy({left:-420,behavior:'smooth'});
+ $('ribbon-next').onclick=()=>$('ribbon-scroll').scrollBy({left:420,behavior:'smooth'});
+}
+function setPaletteSection(section){
+ document.querySelectorAll('.ribbon-filter').forEach(b=>{const active=b.dataset.section===section;b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active));});
+ document.querySelectorAll('#gate-ribbon-palette .palette-gate').forEach(b=>b.classList.toggle('hidden',section!=='all'&&b.dataset.section!==section));
+ $('ribbon-scroll').scrollLeft=0;
 }
 function updatePalette(){document.querySelectorAll('.palette-gate').forEach(el=>el.classList.toggle('active',!!paletteSelection && el.dataset.key===`${paletteSelection.type}-${paletteSelection.axis||''}`));}
 function rowsFor(g){return Array.from({length:Math.abs((g.target??g.row)-g.row)+1},(_,i)=>Math.min(g.row,g.target??g.row)+i);}
@@ -112,8 +122,8 @@ function makeGate(spec,row,col){
  const typ=spec.type, g={id:newId(),type:typ,row,col};
  if(isTwo(typ)){
    if(typ==='ddrf'){
-    g.row=row===0?(circuit.qubits>1?1:0):0;g.target=row===0?0:row;
-    // Canonical DDRF: electron control on q0, target is the dropped nuclear wire.
+    // Initial convention: electron q0 controls a selected nucleus. Can be edited in Gate settings;
+    // hardware-specific validity must be checked by the future squdi compiler.
     g.row=0;g.target=row===0?Math.min(1,circuit.qubits-1):row;
    }else g.target=(row+1)%circuit.qubits;
  }
@@ -282,7 +292,11 @@ function refreshSettings(){
  rows.value=g.row;target.value=g.target??0;
  const two=isTwo(g.type),angle=isAngle(g.type);
  $('target-row').classList.toggle('hidden',!two);$('axis-row').classList.toggle('hidden',g.type!=='ddrf');$('sign-row').classList.toggle('hidden',g.type!=='ddrf');$('angle-row').classList.toggle('hidden',!angle);
- $('row-label').firstChild.textContent=g.type==='ddrf'?'Electron control qubit':'Qubit / control';
+ $('row-caption').textContent=g.type==='ddrf'?'Electron control wire':g.type==='swap'?'First qubit':two?'Control qubit':'Qubit';
+ $('target-caption').textContent=g.type==='ddrf'?'Nuclear target wire':g.type==='swap'?'Second qubit':'Target qubit';
+ $('setting-role-help').classList.toggle('hidden',!two);
+ $('setting-role-help').textContent=g.type==='ddrf'?'Logical electron-conditioned nuclear rotation. q0 is the assumed electron wire in the pulse preview; other assignments require hardware validation.':g.type==='swap'?'SWAP has two equal participants (no control qubit).':'Choose the control and target independently, or swap their roles in one step.';
+ $('swap-control-target').classList.toggle('hidden',!two||g.type==='swap'||g.type==='ddrf');
  if(g.type==='ddrf')document.querySelector(`input[name="axis"][value="${g.axis}"]`).checked=true;
  const val=Math.abs(g.angle??PI/2),a=Math.abs(val-PI/2)<1e-9?'half':Math.abs(val-PI)<1e-9?'full':'other';
  document.querySelector(`input[name="angle"][value="${a}"]`).checked=true;
@@ -329,7 +343,7 @@ async function compile(action){
  }else{
   $('export-note').textContent=fmt==='mcas'?'Legacy NV three-spin mapping only. This is not a SiC/squdi driver.':fmt==='qiskit'?'Qiskit Python source; use “Export to setup” to compile it into a TransitionTracker-backed MCAS script.':'DDRF is decomposed into standard gates for OpenQASM 2.0.';
  }
- }catch(error){if(seq!==exportSeq)return;outputCode='';out.classList.add('error');out.textContent=`Server unavailable: ${error.message}`;}
+ }catch(error){if(seq!==exportSeq)return;outputCode='';out.classList.add('error');out.textContent=`Server unavailable: ${error.message}`;$('send-to-setup').disabled=true;}
 }
 function loadSaved(){try{const s=JSON.parse(localStorage.getItem('sic-circuit-studio-v2'));if(!s)return;
  if(!Number.isInteger(s.qubits)||s.qubits<1||s.qubits>25||!Array.isArray(s.gates))return;
@@ -350,8 +364,17 @@ function init(){
  $('example').onclick=createExample;$('clear').onclick=()=>{historyPush();circuit.gates=[];selectedId=null;commit('Circuit cleared');};
  $('undo').onclick=undo;$('redo').onclick=redo;
  $('setting-type').onchange=e=>mutateGate(selectedId,{type:e.target.value});
- $('setting-row').onchange=e=>mutateGate(selectedId,{row:Number(e.target.value)});
- $('setting-target').onchange=e=>mutateGate(selectedId,{target:Number(e.target.value)});
+ $('setting-row').onchange=e=>{
+  const g=getGate(selectedId);if(!g)return;const newRow=Number(e.target.value);
+  if(isTwo(g.type)&&newRow===g.target){mutateGate(selectedId,{row:newRow,target:g.row});return;}
+  mutateGate(selectedId,{row:newRow});
+ };
+ $('setting-target').onchange=e=>{
+  const g=getGate(selectedId);if(!g)return;const newTarget=Number(e.target.value);
+  if(isTwo(g.type)&&newTarget===g.row){mutateGate(selectedId,{row:g.target,target:newTarget});return;}
+  mutateGate(selectedId,{target:newTarget});
+ };
+ $('swap-control-target').onclick=()=>{const g=getGate(selectedId);if(g&&isTwo(g.type))mutateGate(g.id,{row:g.target,target:g.row});};
  document.querySelectorAll('input[name="axis"]').forEach(i=>i.onchange=e=>mutateGate(selectedId,{axis:e.target.value}));
  document.querySelectorAll('input[name="sign"]').forEach(i=>i.onchange=e=>mutateGate(selectedId,{sign:Number(e.target.value)}));
  document.querySelectorAll('input[name="angle"]').forEach(i=>i.onchange=e=>{if(e.target.value==='other'){$('other-angle').classList.remove('hidden');$('other-angle').focus();return;}
@@ -392,6 +415,16 @@ function init(){
  $('format').addEventListener('change',compile);$('pulse-envelope').addEventListener('change',renderPulsePreview);$('pulse-panel').addEventListener('toggle',()=>{if($('pulse-panel').open)renderPulsePreview();});
  window.addEventListener('resize',()=>{if(!$('page-editor').classList.contains('hidden'))render();});
  $('send-to-setup').onclick=()=>compile('setup');
+ $('download-qasm').onclick=async()=>{
+  const clean={...circuit,gates:circuit.gates.map(({id,...g})=>g)};
+  try{
+   const response=await fetch('/api/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({circuit:clean,format:'qasm'})});
+   const data=await response.json();if(!response.ok)throw Error(data.error||'QASM export failed');
+   const blob=new Blob([data.code],{type:'text/plain;charset=utf-8'}),url=URL.createObjectURL(blob);
+   const a=document.createElement('a');a.href=url;const filename=localQasmFilename();a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
+   message(`Downloaded ${filename} locally · not submitted to qudi`);
+  }catch(error){message(`QASM download failed: ${error.message}`);}
+ };
  $('copy').onclick=async()=>{if(!outputCode){message('Nothing to copy.');return;}try{await navigator.clipboard.writeText(outputCode);message('Code copied');}catch{message('Clipboard unavailable. Select text in export panel and copy manually.');}};
  $('save').onclick=()=>{const clean={...circuit,gates:circuit.gates.map(({id,...g})=>g)};
   const blob=new Blob([JSON.stringify(clean,null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='sic-circuit.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);message('JSON saved');};
@@ -410,9 +443,9 @@ function init(){
    if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='y'){e.preventDefault();redo();}
    if(e.key==='Escape'){selectedId=null;paletteSelection=null;updatePalette();render();}
  });
- window.addEventListener('hashchange',()=>{const page=location.hash==='#editor'?'editor':location.hash==='#measurement'?'measurement':'home';const el=$('page-'+page);if(el&&el.classList.contains('hidden'))route(page);});
+ window.addEventListener('hashchange',()=>{const page=pageFromHash(),el=$('page-'+page);if(el&&el.classList.contains('hidden'))route(page);});
  initScanPreview();
- route(location.hash==='#editor'?'editor':location.hash==='#measurement'?'measurement':'home');
+ route(pageFromHash());
 }
 
 // ---------------------------------------------------------------------------------

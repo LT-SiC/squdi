@@ -255,6 +255,26 @@ class McasCompilerTests(unittest.TestCase):
         self.assertEqual(received['code_format'], 'qiskit')
         self.assertEqual(payload['setup_file'], 'mcas_file.py')
 
+    def test_updated_frontend_preserves_qudi_setup_export(self):
+        frontend = (
+            Path(__file__).resolve().parents[1]
+            / 'src'
+            / 'qudi'
+            / 'logic'
+            / 'spin_circuit_studio'
+            / 'frontend'
+        )
+        index_html = (frontend / 'index.html').read_text(encoding='utf-8')
+        app_js = (frontend / 'app.js').read_text(encoding='utf-8')
+
+        self.assertIn('id="gate-ribbon-palette"', index_html)
+        self.assertIn('id="page-expert"', index_html)
+        self.assertIn('id="download-qasm"', index_html)
+        self.assertIn('id="send-to-setup"', index_html)
+        self.assertIn("$('send-to-setup').onclick=()=>compile('setup')", app_js)
+        self.assertIn('if(action)exportRequest.action=action', app_js)
+        self.assertNotIn('client_id', app_js)
+
 
 if __name__ == '__main__':
     unittest.main()

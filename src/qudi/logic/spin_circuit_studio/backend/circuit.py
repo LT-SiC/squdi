@@ -7,7 +7,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
-VERSION = "0.3.3"
+VERSION = "0.4.1"
 MAX_QUBITS = 25
 MAX_COLUMNS = 300
 STANDARD = {"h", "x", "y", "z", "s", "sdg", "t", "tdg", "sx", "sxdg", "id", "rz", "cx", "cy", "cz", "ch", "crz", "swap", "measure", "reset", "barrier"}

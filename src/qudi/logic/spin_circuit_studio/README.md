@@ -1,8 +1,11 @@
 # Spin Circuit Studio Qudi logic
 
-`SpinCircuitStudioLogic` serves the standalone Spin Circuit Studio frontend and its
+`SpinCircuitStudioLogic` serves the Spin Circuit Studio frontend and its
 hardware-independent circuit export backend from a loopback-only HTTP server.
-It does not connect to instruments or deliver code to a specific consumer.
+The browser can publish OpenQASM updates to the logic module. The Qiskit
+"Export to setup" action compiles supported circuits into a
+TransitionTracker-backed MCAS script in the Qudi user-script folder; it does
+not execute the generated script or submit a measurement.
 
 ## Activation
 
@@ -31,6 +34,9 @@ server. The listener is fixed to `127.0.0.1`; there is no host option.
   contains the normalized `circuit`, generated `code`, and an operation
   `summary`. Invalid input is rejected with HTTP 400. Requests are limited to
   1 MiB.
+- A Qiskit export may include `"action": "setup"` to invoke the connected MCAS
+  compiler. The response includes `setup_file` on success; unsupported gates
+  or missing calibrations return an error.
 - The frontend and static assets are served from the same origin. The server
   binds only to IPv4 loopback.
 
@@ -45,9 +51,10 @@ sigOpenQasmUpdated(str_code, normalized_circuit_dict)
 
 Other logic modules may connect to `sigOpenQasmUpdated(str, dict)`, call
 `get_openqasm_code()` (or `get_openqasm()`) and `get_circuit()`, or pass a
-circuit to `set_circuit(circuit)`. Returned circuits are copies. No MCAS,
-pulsed, Queue, or other module-specific integration is installed.
+circuit to `set_circuit(circuit)`. Returned circuits are copies.
 
-The existing validation and exporters remain in `backend/`; the browser UI
-remains in `frontend/`. The historical MCAS option continues to produce a
-legacy template only and does not control hardware.
+The frontend includes the updated horizontal gate library, circuit role
+controls, local QASM download, and a planned expert-editor placeholder. Its
+measurement page remains illustrative. The historical MCAS format option
+continues to produce a legacy template; only the separate Qiskit setup action
+uses the Qudi compiler.
