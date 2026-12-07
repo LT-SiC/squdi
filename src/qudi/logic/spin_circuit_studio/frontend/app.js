@@ -58,13 +58,14 @@ let cid = 1, circuit = {version:2,qubits:2,columns:12,gates:[]};
 let selectedId = null, paletteSelection = null, history = [], future = [], dragging = null, dragHandled = false, skipClick = false, timer = null, exportSeq = 0, outputCode='';
 const getGate = id => circuit.gates.find(g => g.id===id);
 const snapshot = () => JSON.stringify(circuit);
+window.SpinStudioGetCircuit = snapshot;
 function localQasmFilename(now=new Date()){
  const p=(n,w=2)=>String(n).padStart(w,'0');
  const stamp=`${now.getFullYear()}${p(now.getMonth()+1)}${p(now.getDate())}_${p(now.getHours())}${p(now.getMinutes())}${p(now.getSeconds())}_${p(now.getMilliseconds(),3)}`;
- return `setup_${stamp}.qasm`;
+ return `setup_${window.SpinStudioIdentity.username()}_${stamp}_${window.SpinStudioIdentity.id().slice(0,8)}.qasm`;
 }
 function message(msg){$('status').textContent = msg;}
-function remember(){try{localStorage.setItem('sic-circuit-studio-v2',snapshot());}catch{}}
+function remember(){try{localStorage.setItem(window.SpinStudioIdentity.draftKey(),snapshot());}catch{}}
 function historyPush(){history.push(snapshot());if(history.length>80)history.shift();future=[];}
 function newId(){return cid++;}
 function route(page){
@@ -72,7 +73,7 @@ function route(page){
  document.querySelectorAll('[data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===page));
  $('site-menu').open=false;
  location.hash=page==='editor'?'editor':page==='expert'?'expert':page==='measurement'?'measurement':'workspace';
- if(page==='editor'){render();compile();setTimeout(()=>render(),30);} if(page==='measurement'){ensureScan();refreshMeasurementCode();renderRegister();}
+ if(page==='editor'){render();compile();setTimeout(()=>render(),30);} if(page==='measurement'){ensureScan();refreshMeasurementCode();renderRegister();window.SpinStudioHistogram?.render();window.SpinStudioIdentity.refreshJobs();}
 }
 function pageFromHash(){return ['editor','expert','measurement'].includes(location.hash.slice(1))?location.hash.slice(1):'home';}
 function setTheme(pref){
@@ -331,7 +332,7 @@ async function compile(action){
  $('send-to-setup').disabled=true;
  $('code-lang').textContent={qasm:'OpenQASM 2.0',qiskit:'Python · Qiskit',mcas:'Python · MCAS'}[fmt];
  try{
- const exportRequest={circuit:clean,format:fmt};if(action)exportRequest.action=action;
+ const exportRequest={circuit:clean,format:fmt,...window.SpinStudioIdentity.payload()};if(action)exportRequest.action=action;
  const res=await fetch('/api/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(exportRequest)});
  const payload=await res.json();if(seq!==exportSeq)return;
  if(!res.ok){outputCode='';out.classList.add('error');out.textContent=payload.error||'Export unavailable';}
@@ -339,13 +340,21 @@ async function compile(action){
  $('send-to-setup').disabled=!res.ok||fmt!=='qiskit'||typeof payload.code!=='string'||!payload.code.trim();
  if(!$('page-measurement').classList.contains('hidden'))refreshMeasurementCode();
  if(action==='setup'&&payload.setup_file){
-  $('export-note').textContent=`MCAS script written: ${payload.setup_file}. The generated script is not executed automatically.`;
+  $('export-note').textContent=`MCAS script written: ${payload.setup_file}. ${payload.job ? 'Job '+payload.job.job_id+' · compiled, NOT queued.' : 'No job ID (use updated Qudi server).'} The generated script is not executed automatically.`;
+   window.SpinStudioIdentity.refreshJobs();
  }else{
   $('export-note').textContent=fmt==='mcas'?'Legacy NV three-spin mapping only. This is not a SiC/squdi driver.':fmt==='qiskit'?'Qiskit Python source; use “Export to setup” to compile it into a TransitionTracker-backed MCAS script.':'DDRF is decomposed into standard gates for OpenQASM 2.0.';
  }
  }catch(error){if(seq!==exportSeq)return;outputCode='';out.classList.add('error');out.textContent=`Server unavailable: ${error.message}`;$('send-to-setup').disabled=true;}
 }
-function loadSaved(){try{const s=JSON.parse(localStorage.getItem('sic-circuit-studio-v2'));if(!s)return;
+function loadSaved(){try{
+  const key=window.SpinStudioIdentity.draftKey();
+  let raw=localStorage.getItem(key);
+  if(raw===null && window.SpinStudioIdentity.username()==='guest'){
+    raw=localStorage.getItem('sic-circuit-studio-v2');
+    if(raw!==null)localStorage.setItem(key,raw);
+  }
+  const s=JSON.parse(raw);if(!s)return;
  if(!Number.isInteger(s.qubits)||s.qubits<1||s.qubits>25||!Array.isArray(s.gates))return;
  circuit=s;circuit.gates.forEach(g=>g.id=newId());
  }catch{}}
@@ -418,7 +427,7 @@ function init(){
  $('download-qasm').onclick=async()=>{
   const clean={...circuit,gates:circuit.gates.map(({id,...g})=>g)};
   try{
-   const response=await fetch('/api/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({circuit:clean,format:'qasm'})});
+   const response=await fetch('/api/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({circuit:clean,format:'qasm',...window.SpinStudioIdentity.payload()})});
    const data=await response.json();if(!response.ok)throw Error(data.error||'QASM export failed');
    const blob=new Blob([data.code],{type:'text/plain;charset=utf-8'}),url=URL.createObjectURL(blob);
    const a=document.createElement('a');a.href=url;const filename=localQasmFilename();a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
@@ -431,7 +440,7 @@ function init(){
  $('import').onclick=()=>$('file-input').click();
  $('file-input').addEventListener('change',async e=>{
   const file=e.target.files?.[0];if(!file)return;
-  try{const data=JSON.parse(await file.text());const resp=await fetch('/api/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({circuit:data,format:'qasm'})});const result=await resp.json();if(!resp.ok)throw Error(result.error);
+  try{const data=JSON.parse(await file.text());const resp=await fetch('/api/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({circuit:data,format:'qasm',...window.SpinStudioIdentity.payload()})});const result=await resp.json();if(!resp.ok)throw Error(result.error);
    historyPush();circuit=result.circuit;circuit.gates.forEach(g=>g.id=newId());selectedId=null;commit('JSON loaded');
   }catch(error){message(`Import rejected: ${error.message}`);}finally{e.target.value='';}
  });
@@ -602,7 +611,7 @@ async function refreshMeasurementCode(){
  el.textContent='Generating…';
  try{
   const clean={...circuit,gates:circuit.gates.map(({id,...g})=>g)};
-  const resp=await fetch('/api/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({circuit:clean,format:fmt})});
+  const resp=await fetch('/api/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({circuit:clean,format:fmt,...window.SpinStudioIdentity.payload()})});
   const result=await resp.json();if(seq!==measurementCodeRequest)return;
   el.innerHTML=resp.ok?highlightCode(result.code,fmt):svgEscape(result.error||'Export unavailable');
  }catch(e){if(seq===measurementCodeRequest)el.textContent='Export server unavailable';}
