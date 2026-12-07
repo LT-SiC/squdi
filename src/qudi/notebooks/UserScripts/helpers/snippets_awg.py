@@ -14,6 +14,7 @@ import qudi.notebooks.UserScripts.helpers.shared as shared
 import numbers
 
 import collections
+import warnings
 
 __CURRENT_POL_RED__ = 76
 __T_POL_RED__ = 0.2
@@ -4549,75 +4550,170 @@ def DDRF(mcas,
 
 
 
-def ddrf(mcas,
-         global_mw_phase,
-         second_mw_phase,
-         rf_phase_increment,
-         rotation_axis,
-         pi_dur,
-         pi2_dur,
-         detuning,
-         bath_freq,
-         tau,
-         n_rep_ddrf,
-         ddrft,
-         mw_freq,
-         mw_amp,
-         rf_amp,
-         MW_phase_increment=0.,
-         pi2_1 = True,
-         pi2_2 = True,
-         constant_phase_offset = False,
-         padding=False,
-         rf_phase_offset=0,
-         measurements=[],
-         phase_dict={},
-         conditional = True,
-         ):
-    pi2 = sc.Rabi(t_rabi=pi2_dur,
-                  omega=1 / pi2_dur*4,
+def ddrf(
+        mcas,
+        global_mw_phase,
+        second_mw_phase,
+        rf_phase_increment,
+        rotation_axis,
+        *legacy_args,
+        e_gate_dur=None,
+        detuning=None,
+        bath_freq=None,
+        tau=None,
+        n_rep_ddrf=None,
+        ddrft=None,
+        mw_freq=None,
+        mw_amp=None,
+        mw_pi2_amp=None,
+        rf_amp=None,
+        MW_phase_increment=0.0,
+        pi2_1=True,
+        pi2_2=True,
+        constant_phase_offset=False,
+        padding=False,
+        rf_phase_offset=0,
+        measurements=None,
+        phase_dict=None,
+        conditional=True,
+        **legacy_kwargs
+):
+    """Create a DDRF block with a shared MW duration and separate amplitudes.
+
+    The keyword API requires ``e_gate_dur``, ``mw_amp`` (pi), and
+    ``mw_pi2_amp`` (pi/2). Old positional callers are temporarily adapted;
+    their pi/2 amplitude defaults to their existing ``mw_amp``.
+    """
+    legacy_names = (
+        'pi_dur', 'pi2_dur', 'detuning', 'bath_freq', 'tau',
+        'n_rep_ddrf', 'ddrft', 'mw_freq', 'mw_amp', 'rf_amp',
+    )
+    legacy_call = bool(legacy_args) or any(
+        name in legacy_kwargs for name in ('pi_dur', 'pi2_dur')
+    )
+    if legacy_call:
+        if e_gate_dur is not None:
+            raise TypeError(
+                'Do not mix legacy positional arguments with e_gate_dur.'
+            )
+        if len(legacy_args) > len(legacy_names):
+            raise TypeError('Too many positional arguments for legacy sna.ddrf.')
+        legacy_values = dict(zip(legacy_names, legacy_args))
+        unknown = set(legacy_kwargs).difference(
+            legacy_names + ('mw_pi2_amp',)
+        )
+        if unknown:
+            raise TypeError(
+                'Unexpected legacy sna.ddrf arguments: {}.'
+                .format(', '.join(sorted(unknown)))
+            )
+        legacy_values.update(legacy_kwargs)
+        for name, value in (
+            ('detuning', detuning),
+            ('bath_freq', bath_freq),
+            ('tau', tau),
+            ('n_rep_ddrf', n_rep_ddrf),
+            ('ddrft', ddrft),
+            ('mw_freq', mw_freq),
+            ('mw_amp', mw_amp),
+            ('rf_amp', rf_amp),
+        ):
+            if value is not None:
+                legacy_values.setdefault(name, value)
+        missing = [name for name in legacy_names if name not in legacy_values]
+        if missing:
+            raise TypeError(
+                'Missing legacy sna.ddrf arguments: {}.'
+                .format(', '.join(missing))
+            )
+        e_gate_dur = legacy_values['pi_dur']
+        detuning = legacy_values['detuning']
+        bath_freq = legacy_values['bath_freq']
+        tau = legacy_values['tau']
+        n_rep_ddrf = legacy_values['n_rep_ddrf']
+        ddrft = legacy_values['ddrft']
+        mw_freq = legacy_values['mw_freq']
+        mw_amp = legacy_values['mw_amp']
+        rf_amp = legacy_values['rf_amp']
+        if mw_pi2_amp is None:
+            mw_pi2_amp = legacy_values.get('mw_pi2_amp', mw_amp)
+        warnings.warn(
+            'Legacy sna.ddrf call: the second duration is ignored, and the '
+            'pi/2 pulse uses the pi amplitude unless mw_pi2_amp is supplied. '
+            'Migrate to the e_gate_dur keyword API.',
+            DeprecationWarning,
+            stacklevel=2,
+        )
+    elif legacy_kwargs:
+        raise TypeError(
+            'Unexpected sna.ddrf arguments: {}.'
+            .format(', '.join(sorted(legacy_kwargs)))
+        )
+
+    required = {
+        'e_gate_dur': e_gate_dur,
+        'detuning': detuning,
+        'bath_freq': bath_freq,
+        'tau': tau,
+        'n_rep_ddrf': n_rep_ddrf,
+        'ddrft': ddrft,
+        'mw_freq': mw_freq,
+        'mw_amp': mw_amp,
+        'mw_pi2_amp': mw_pi2_amp,
+        'rf_amp': rf_amp,
+    }
+    missing = [name for name, value in required.items() if value is None]
+    if missing:
+        raise TypeError(
+            'Missing required sna.ddrf arguments: {}.'
+            .format(', '.join(missing))
+        )
+
+    pi2 = sc.Rabi(t_rabi=e_gate_dur,
+                  omega=4 / e_gate_dur,
                   phase=0.0,
                   control_field='mw')
-    pi2_phi = sc.Rabi(t_rabi=pi2_dur,
-                      omega=1 / pi2_dur*4,
+    pi2_phi = sc.Rabi(t_rabi=e_gate_dur,
+                      omega=4 / e_gate_dur,
                       phase=second_mw_phase,
                       control_field='mw')
-    ddrf = sc.DDRF(dd_type='{}_{}'.format(n_rep_ddrf,ddrft),
-                    pi_dur=pi_dur,
-                    pi2_dur=pi2_dur,
-                    detuning = detuning,
-                    bath_larmor = bath_freq,
-                    rf_phase_increment = rf_phase_increment,
-                    rotation_axis= rotation_axis,
-                    tau=tau,
-                    min_wait_dur = .256,
-                    constant_phase_offset = constant_phase_offset,
-                    rf_phase_offset=rf_phase_offset,
-                    phase_dict=phase_dict,
-                    conditional = True,
-                    )
+    ddrf_sequence = sc.DDRF(dd_type='{}_{}'.format(n_rep_ddrf, ddrft),
+                            e_gate_dur=e_gate_dur,
+                            detuning=detuning,
+                            bath_larmor=bath_freq,
+                            rf_phase_increment=rf_phase_increment,
+                            rotation_axis=rotation_axis,
+                            tau=tau,
+                            min_wait_dur=.256,
+                            constant_phase_offset=constant_phase_offset,
+                            rf_phase_offset=rf_phase_offset,
+                            phase_dict=phase_dict or {},
+                            conditional=True)
     sequence = []
     if pi2_1:
         sequence.append(pi2)
-    sequence.append(ddrf)
+    sequence.append(ddrf_sequence)
     if pi2_2:
         sequence.append(pi2_phi)
 
     if len(sequence)>1:
         seq = sc.Concatenated(sequence, controls=['mw', 'rf', 'wait'])
     else:
-        seq = ddrf
+        seq = ddrf_sequence
     waveform_ddrf(mcas,
              seq,
              global_mw_phase,
-             mw_freq = mw_freq,
-             rf_freq = bath_freq + detuning,
-             mw_amp = mw_amp,
-             rf_amp = rf_amp,
+             mw_freq=mw_freq,
+             rf_freq=bath_freq + detuning,
+             mw_amp=mw_amp,
+             mw_pi2_amp=mw_pi2_amp,
+             rf_amp=rf_amp,
              MW_phase_increment=MW_phase_increment,
              real_tau=tau,
              padding=padding,
-             measurements=measurements,
+             measurements=measurements or [],
+             pi2_1=pi2_1,
+             pi2_2=pi2_2,
              )
 
     #return seq # for debugging
@@ -4628,11 +4724,14 @@ def waveform_ddrf(mcas,
                   mw_freq,
                   rf_freq,
                   mw_amp,
+                  mw_pi2_amp,
                   rf_amp,
                   MW_phase_increment,
                   real_tau,
                   padding,
                   measurements,
+                  pi2_1,
+                  pi2_2,
                   ):
     def erabi(mcas, freq, length, amp, phase=0.0, name=""):
         electron_rabi(mcas,
@@ -4649,7 +4748,7 @@ def waveform_ddrf(mcas,
                         )
         
     def nrabi(mcas, freq, length, amp, phase=0.0, real_tau=None):
-        real_tau*=[1,2][length>np.mean(rf[:,0])]
+        real_tau *= 2 if length > np.mean(rf[:, 0]) else 1
         #print("length",length,real_tau)
         mcas.asc(
             length_mus=E.round_length_mus_to_x_multiple_ps(length,1),
@@ -4672,9 +4771,16 @@ def waveform_ddrf(mcas,
     mw = seq.times_fields_aphi('mw')
     rf = seq.times_fields_aphi('rf')
     wait = seq.times_fields_aphi('wait')
+    pi2_indices = set()
+    if len(mw) and pi2_1:
+        pi2_indices.add(0)
+    if len(mw) and pi2_2:
+        pi2_indices.add(len(mw) - 1)
     #print("single tau ", real_tau, "actual tau", rf[:,0], "diff", rf[:,0]-real_tau)
-    if real_tau-rf[0:0]<0:
-        raise "some error to catch attention in ddrf, padding with 0s will not work"
+    if len(rf) and np.any(real_tau - rf[:, 0] < 0):
+        raise ValueError(
+            'DDRF tau must be at least as long as every RF pulse.'
+        )
 
     #print("DDRF")
     #print(mw)
@@ -4694,7 +4800,7 @@ def waveform_ddrf(mcas,
             erabi(mcas,
                   freq=mw_freq,
                   length=mw[idx, 0],
-                  amp=mw_amp,
+                  amp=mw_pi2_amp if idx in pi2_indices else mw_amp,
                   phase=mw[idx, 2] + global_mw_phase+idx*MW_phase_increment,)
         elif step[0] == 'rf':
 
@@ -4721,7 +4827,7 @@ def waveform_ddrf(mcas,
             erabi(mcas,name="finishing pi/2",
                               freq=mw_freq,
                               length=mw[-1, 0],
-                              amp=mw_amp,
+                              amp=mw_pi2_amp,
                               phase=mw[-1, 2])
             return
 

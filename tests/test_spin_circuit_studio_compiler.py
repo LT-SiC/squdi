@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import json
+from contextlib import ExitStack
 from pathlib import Path
 import sys
 import tempfile
@@ -10,7 +11,10 @@ import threading
 import unittest
 import warnings
 from types import SimpleNamespace
+from unittest.mock import patch
 from urllib.request import Request, urlopen
+
+import numpy as np
 
 SRC_ROOT = Path(__file__).resolve().parents[1] / "src"
 sys.path.insert(0, str(SRC_ROOT))
@@ -19,17 +23,25 @@ from qudi.logic.compiler_mcas_qiskit.compiler_qiskit_mcas import (
     McasTranslator,
     construct_full_mcas_file,
 )
+from qudi.logic.compiler_mcas_qiskit.operation_definitions import operations
 from qudi.logic.spin_circuit_studio.backend.circuit import normalize
 from qudi.logic.spin_circuit_studio.http_server import create_server
 
 
 class FakeTransitionTracker:
     spin_name_list = ['e', '29si5', 'si3', '13c2']
+    si29_list = ['29si5']
+    si_bath = 10.1
+    c_bath = 8.2
     transitions = [SimpleNamespace(name='29si5 ms-1.5')]
 
     def __init__(self):
         self.nuclear_requests = []
         self.electron_requests = []
+
+    def mfl(self, td, ms_trans='L'):
+        base = {'L': 130.0, 'R': 140.0}[ms_trans]
+        return [base, base + 1]
 
     def get_nuclear_pulse_parameters(
         self, qubit1, gateType=None, electron_state=None,
@@ -52,6 +64,7 @@ class FakeTransitionTracker:
             'electron_transition': 'L2',
             'electron_amp': 0.61,
             'electron_duration': 0.128,
+            'ddrf_rep_increment': 0.25,
         }
 
     def get_electron_pulse_parameters(
@@ -69,6 +82,307 @@ class FakeTransitionTracker:
 
 
 class McasCompilerTests(unittest.TestCase):
+    def test_ddrf_uses_shared_duration_and_separate_pi2_amplitude(self):
+        with ExitStack() as patches:
+            rabi = patches.enter_context(
+                patch.object(operations.sna.sc, 'Rabi', return_value=object())
+            )
+            ddrf_sequence = patches.enter_context(
+                patch.object(operations.sna.sc, 'DDRF', return_value=object())
+            )
+            concatenated = patches.enter_context(
+                patch.object(
+                    operations.sna.sc, 'Concatenated', return_value=object()
+                )
+            )
+            waveform = patches.enter_context(
+                patch.object(operations.sna, 'waveform_ddrf')
+            )
+
+            operations.sna.ddrf(
+                object(),
+                0.0,
+                0.0,
+                0.3,
+                0.0,
+                e_gate_dur=0.128,
+                detuning=0.04,
+                bath_freq=8.2,
+                tau=22.0,
+                n_rep_ddrf=2,
+                ddrft='knillpi',
+                mw_freq=130.0,
+                mw_amp=0.7,
+                mw_pi2_amp=0.35,
+                rf_amp=0.5,
+            )
+
+        self.assertEqual(rabi.call_count, 2)
+        self.assertTrue(all(
+            call.kwargs['t_rabi'] == 0.128
+            for call in rabi.call_args_list
+        ))
+        self.assertTrue(all(
+            call.kwargs['omega'] == 4 / 0.128
+            for call in rabi.call_args_list
+        ))
+        self.assertEqual(
+            ddrf_sequence.call_args.kwargs['e_gate_dur'], 0.128
+        )
+        self.assertNotIn('pi2_dur', ddrf_sequence.call_args.kwargs)
+        self.assertEqual(
+            waveform.call_args.kwargs['mw_pi2_amp'], 0.35
+        )
+        self.assertEqual(concatenated.call_args.kwargs['controls'],
+                         ['mw', 'rf', 'wait'])
+
+    def test_waveform_applies_pi2_amplitude_only_to_edge_pulses(self):
+        class FakeSequence:
+            sequence_steps = [
+                ['mw', '1'],
+                ['rf', '1'],
+                ['mw', '2'],
+                ['wait', '1'],
+                ['mw', '3'],
+                ['rf', '2'],
+                ['mw', '4'],
+            ]
+
+            def times_fields_aphi(self, name):
+                if name == 'mw':
+                    return np.array([
+                        [0.128, 1.0, 0.0],
+                        [0.128, 1.0, 0.0],
+                        [0.128, 1.0, 0.0],
+                        [0.128, 1.0, 0.0],
+                    ])
+                if name == 'rf':
+                    return np.array([
+                        [0.1, 1.0, 0.0],
+                        [0.1, 1.0, 0.0],
+                    ])
+                return np.array([[0.1, 1.0, 0.0]])
+
+        for pi2_1, pi2_2, expected in (
+            (True, True, [0.35, 0.7, 0.7, 0.35]),
+            (False, True, [0.7, 0.7, 0.7, 0.35]),
+            (True, False, [0.35, 0.7, 0.7, 0.7]),
+            (False, False, [0.7, 0.7, 0.7, 0.7]),
+        ):
+            amplitudes = []
+            with patch.object(
+                operations.sna,
+                'electron_rabi',
+                side_effect=lambda *args, **kwargs: amplitudes.append(
+                    kwargs['amplitudes'][0]
+                ),
+            ):
+                operations.sna.waveform_ddrf(
+                    SimpleNamespace(asc=lambda **kwargs: None),
+                    FakeSequence(),
+                    global_mw_phase=0.0,
+                    mw_freq=130.0,
+                    rf_freq=8.2,
+                    mw_amp=0.7,
+                    mw_pi2_amp=0.35,
+                    rf_amp=0.5,
+                    MW_phase_increment=0.0,
+                    real_tau=1.0,
+                    padding=False,
+                    measurements=[],
+                    pi2_1=pi2_1,
+                    pi2_2=pi2_2,
+                )
+            self.assertEqual(amplitudes, expected)
+
+    def test_legacy_ddrf_calls_use_shared_duration_with_a_warning(self):
+        with ExitStack() as patches:
+            ddrf_sequence = patches.enter_context(
+                patch.object(operations.sna.sc, 'DDRF', return_value=object())
+            )
+            patches.enter_context(
+                patch.object(operations.sna.sc, 'Rabi', return_value=object())
+            )
+            patches.enter_context(
+                patch.object(
+                    operations.sna.sc, 'Concatenated', return_value=object()
+                )
+            )
+            waveform = patches.enter_context(
+                patch.object(operations.sna, 'waveform_ddrf')
+            )
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter('always')
+                operations.sna.ddrf(
+                    object(),
+                    0.0,
+                    0.0,
+                    0.3,
+                    0.0,
+                    0.128,
+                    0.064,
+                    0.04,
+                    8.2,
+                    22.0,
+                    2,
+                    'knillpi',
+                    130.0,
+                    0.7,
+                    0.5,
+                )
+
+        self.assertTrue(any(
+            issubclass(w.category, DeprecationWarning) for w in caught
+        ))
+        self.assertEqual(
+            ddrf_sequence.call_args.kwargs['e_gate_dur'], 0.128
+        )
+        self.assertNotIn('pi2_dur', ddrf_sequence.call_args.kwargs)
+        self.assertEqual(waveform.call_args.kwargs['mw_pi2_amp'], 0.7)
+
+    def test_initialization_precedes_gates_and_reinitializes_after_each_spin(self):
+        events = []
+
+        class FakeMcas:
+            def start_new_segment(self, *args, **kwargs):
+                events.append('weak_segment')
+
+            def asc(self, **kwargs):
+                if kwargs.get('name') == 'Si1Init':
+                    events.append('si1_pi')
+                elif kwargs.get('green'):
+                    events.append('weak_green')
+
+        def record(name):
+            return lambda *args, **kwargs: events.append(name)
+
+        spin_parameters = {
+            'ddrf_amp': 0.52,
+            'ddrf_phase_inc': 0.3,
+            'ddrf_tau': 22.0,
+            'detuning': 0.04,
+            'n_rep_ddrf': 2,
+            'dd_method': 'knillpi',
+            'electron_amp': 0.61,
+            'increment_key': 'ddrf_rep_increment_si3_1',
+            'bath_frequency': 10.1,
+        }
+        parameters = {
+            'electron_state': '-3/2',
+            'frequencies': {'L': (130.0, 131.0), 'R': (140.0, 141.0)},
+            'electron_parameters': {
+                '1': {
+                    'amplitude': 0.65,
+                    'pi2_amplitude': 0.42,
+                    'e_gate_dur': 0.128,
+                },
+                '2': {
+                    'amplitude': 0.65,
+                    'pi2_amplitude': 0.42,
+                    'e_gate_dur': 0.128,
+                },
+            },
+            'readout_parameters': {
+                '1': {
+                    'left_amplitude': 0.4,
+                    'right_amplitude': 0.3,
+                    'pi_duration': 0.128,
+                },
+                '2': {
+                    'left_amplitude': 0.4,
+                    'right_amplitude': 0.3,
+                    'pi_duration': 0.128,
+                },
+            },
+            'si_bath': 10.1,
+            'weak_spins': [
+                {
+                    'name': 'si3',
+                    'parameters': {'1': spin_parameters},
+                },
+                {
+                    'name': 'si4',
+                    'parameters': {
+                        '1': {
+                            **spin_parameters,
+                            'increment_key': 'ddrf_rep_increment_si4_1',
+                        },
+                    },
+                },
+            ],
+        }
+        iterator = {
+            'state': '-3/2',
+            'init_nuc_state': '1',
+            'repump_time': 30,
+            'init_time': 200,
+            't_read': 4.096,
+            'n_ssr1': 3000,
+            'MW_pi2_2_added_phase': 0.0,
+            'ddrf_rep_increment_si3_1': 0.0,
+            'ddrf_rep_increment_si4_1': 0.0,
+        }
+
+        with ExitStack() as patches:
+            patches.enter_context(
+                patch.object(
+                    operations.sna, 'repump', side_effect=record('repump')
+                )
+            )
+            patches.enter_context(
+                patch.object(
+                    operations.sna, 'electron_init',
+                    side_effect=record('electron_init'),
+                )
+            )
+            patches.enter_context(
+                patch.object(
+                    operations.sna, 'electron_rabi',
+                    side_effect=record('electron_pi'),
+                )
+            )
+            patches.enter_context(
+                patch.object(
+                    operations.sna, 'get_hardcoded_si1_values',
+                    return_value=(8.0, 0.9, 60.0, 30.0),
+                )
+            )
+            patches.enter_context(
+                patch.object(
+                    operations.sna, 'ssr', side_effect=record('ssr')
+                )
+            )
+            patches.enter_context(
+                patch.object(
+                    operations.sna, 'ddrf', side_effect=record('ddrf')
+                )
+            )
+            operations.initialize_system(
+                FakeMcas(), object(), iterator, parameters
+            )
+
+        self.assertEqual(
+            events,
+            [
+                'repump',
+                'electron_init',
+                'electron_pi',
+                'si1_pi',
+                'ssr',
+                'electron_init',
+                'weak_segment',
+                'weak_green',
+                'ddrf',
+                'ddrf',
+                'electron_init',
+                'weak_segment',
+                'weak_green',
+                'ddrf',
+                'ddrf',
+                'electron_init',
+            ],
+        )
+
     def test_single_qubit_gates_use_electron_and_dynamic_nuclear_mapping(self):
         tracker = FakeTransitionTracker()
         compiler = McasTranslator(tracker)
@@ -135,7 +449,11 @@ class McasCompilerTests(unittest.TestCase):
             ('si3', 'CDDRFY(PI2)', '-1.5', '2'),
         )
         self.assertIn('cddrf_gate(mcas,', compiler.mcas_sequence_list[0])
-        self.assertIn('0.128, 0.128, 0.040000000000000001, 8.25', compiler.mcas_sequence_list[0])
+        self.assertIn(
+            '0.65000000000000002, 0.41999999999999998, 0.128, '
+            '0.040000000000000001, 8.25',
+            compiler.mcas_sequence_list[0],
+        )
         self.assertEqual(len(caught), 1)
         self.assertIn('Unconditional DDRF', str(caught[0].message))
 
@@ -210,10 +528,48 @@ class McasCompilerTests(unittest.TestCase):
                 encoding='utf-8'
             )
 
+        initialization_call = generated.index('op.initialize_system(')
+        circuit_gate_call = generated.index('op.n_gate(')
+        self.assertLess(initialization_call, circuit_gate_call)
+        self.assertIn("('init_time', [200]),", generated)
+        self.assertIn("('t_read', [4.096]),", generated)
+        self.assertIn("('n_ssr1', [1500]),", generated)
+        self.assertIn("('n_vals', [500]),", generated)
+        self.assertIn("('ddrf_rep_increment_si3_1', [0.25]),", generated)
         self.assertIn('import qudi.logic.compiler_mcas_qiskit.operation_definitions.operations as op', generated)
         self.assertIn('op.n_gate(mcas, 8.25,', generated)
         self.assertNotIn('exec(', generated)
         compile(generated, name + '.py', 'exec')
+
+    def test_uncalibrated_ddrf_rep_increment_is_exposed_as_zero_with_warning(self):
+        tracker = FakeTransitionTracker()
+        get_parameters = tracker.get_nuclear_pulse_parameters
+
+        def without_increment(*args, **kwargs):
+            parameters = get_parameters(*args, **kwargs)
+            parameters.pop('ddrf_rep_increment')
+            return parameters
+
+        tracker.get_nuclear_pulse_parameters = without_increment
+        with tempfile.TemporaryDirectory() as directory:
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter('always')
+                name = construct_full_mcas_file(
+                    {'qubits': 1, 'gates': []},
+                    'test',
+                    directory,
+                    tracker,
+                )
+            generated = (Path(directory) / (name + '.py')).read_text(
+                encoding='utf-8'
+            )
+
+        self.assertEqual(len(caught), 4)
+        self.assertTrue(
+            all('No calibrated ddrf_rep_increment' in str(w.message)
+                for w in caught)
+        )
+        self.assertIn("('ddrf_rep_increment_si3_1', [0]),", generated)
 
     def test_setup_export_passes_normalized_circuit_to_compiler_callback(self):
         received = {}

@@ -880,11 +880,10 @@ class DD(Arbitrary):
         return self.tau_list - self.eff_pulse_dur_waiting_time
 
 class DDRF(Arbitrary):
-    def __init__(self, dd_type=None, pi_dur=None, pi2_dur=None, time_digitization=1 / 12e3, phase=0.0, rf_phase_increment=0.0, rotation_axis=0.0, detuning=None, bath_larmor = None, min_wait_dur = None, constant_phase_offset = False, rf_phase_offset=None,phase_dict={}, conditional = True, **kwargs):
+    def __init__(self, dd_type=None, e_gate_dur=None, time_digitization=1 / 12e3, phase=0.0, rf_phase_increment=0.0, rotation_axis=0.0, detuning=None, bath_larmor = None, min_wait_dur = None, constant_phase_offset = False, rf_phase_offset=None,phase_dict={}, conditional = True, **kwargs):
         self.dd_type = dd_type
-        self.rabi_period = pi_dur*2
-        self.pi_dur = pi_dur
-        self.pi2_dur = pi2_dur
+        self.rabi_period = e_gate_dur * 2
+        self.e_gate_dur = e_gate_dur
         self.time_digitization = time_digitization
         self.phase = phase
         self.rf_phase_increment = rf_phase_increment
@@ -990,7 +989,7 @@ class DDRF(Arbitrary):
         if self.number_of_pi_pulses == 0:
             out = tl
         else:
-            out = np.insert(rfl, range(1, len(rfl)), [[self.pi_dur] * self.number_of_pi_pulses]) #FIXME is this correct rf dur?
+            out = np.insert(rfl, range(1, len(rfl)), [[self.e_gate_dur] * self.number_of_pi_pulses]) #FIXME is this correct rf dur?
             out = np.insert(out, np.arange(0, len(out)+1,1), [wl])
         return getattr(self, '_times_full', out)
 
@@ -1054,9 +1053,9 @@ class DDRF(Arbitrary):
         name = self.dd_type
         tau = self.total_tau / self.n_tau / 2
         # first and last tau only have half duration. 1/8 period + 2/8 period due to pi/2 pulse at start and pi pulse at end.
-        edge_tau = tau - 1/2*self.pi_dur - 1/2*self.pi2_dur
+        edge_tau = tau - self.e_gate_dur
         #edge_tau = tau / 2. - 3/8*self.rabi_period
-        central_tau = tau - self.pi_dur / 2
+        central_tau = tau - self.e_gate_dur / 2
         return np.array([edge_tau] + [central_tau*2 for _ in range(self.number_of_pi_pulses - 1)] + [edge_tau])
 
     def phases_rf_list(self):
@@ -1094,9 +1093,8 @@ class DDRF(Arbitrary):
 
     @property
     def eff_pulse_dur_waiting_time(self):
-        return np.concatenate([[1 / 2. * self.pi2_dur + 1 / 2. * self.pi_dur], self.pi_dur * np.ones(self.number_of_pi_pulses),
-                               [
-                                   1 / 2. * self.pi2_dur + 1 / 2. * self.pi_dur]])  # effective duration of pi pulse for each waiting time. The effective phase evolution time during the pi/2 pulse is taken as half of the pulse duration
+        return np.concatenate([[self.e_gate_dur], self.e_gate_dur * np.ones(self.number_of_pi_pulses),
+                               [self.e_gate_dur]])  # effective duration of each equal-duration microwave pulse within a waiting interval
 
     @property
     def minimum_total_tau(self):

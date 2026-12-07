@@ -1,5 +1,5 @@
 # coding=utf-8 
-# Logical input state is all-zero ('0'); state preparation/readout pulses are not synthesized. 
+# Initializes the electron, Si1, and configured weak nuclear spins before circuit gates. 
 import os 
 from importlib import reload 
 from qudi.logic.mcas.sequence import MultiChSeq as MultiChSeq 
@@ -22,8 +22,10 @@ def ret_ret_mcas(pdc):
 		mcas = MultiChSeq(name=sequence_name, ch_dict={'2g': [1, 2], 'ps': [1]})
 		for idx, _I_ in current_iterator_df.iterrows():
 
-			op.e_gate(mcas, 0.90000000000000002, 0.128, 5674.0632739823159)
+			op.initialize_system(mcas, self.queue, _I_, {'electron_state': '-3/2', 'frequencies': {'L': (5671.658273982316, 5676.468273982316), 'R': (5810.061928148052, 5814.871928148052)}, 'electron_parameters': {'1': {'amplitude': 0.9, 'pi_duration': 0.128, 'pi2_duration': 0.128}, '2': {'amplitude': 0.9, 'pi_duration': 0.128, 'pi2_duration': 0.128}}, 'readout_parameters': {'1': {'left_amplitude': 0.9, 'right_amplitude': 0.9, 'pi_duration': 0.128}, '2': {'left_amplitude': 0.9, 'right_amplitude': 0.9, 'pi_duration': 0.128}}, 'si_bath': 1.7343498441427734, 'weak_spins': [{'name': 'si3', 'parameters': {'1': {'ddrf_amp': 0.8220000000000001, 'ddrf_phase_inc': 2.97, 'ddrf_tau': 42.6, 'detuning': -0.243327, 'n_rep_ddrf': 2, 'dd_method': 'xy4', 'electron_amp': 0.9, 'increment_key': 'ddrf_rep_increment_si3_1', 'bath_frequency': 1.7343498441427734}, '2': {'ddrf_amp': 0.8220000000000001, 'ddrf_phase_inc': 2.97, 'ddrf_tau': 42.6, 'detuning': -0.243327, 'n_rep_ddrf': 2, 'dd_method': 'xy4', 'electron_amp': 0.9, 'increment_key': 'ddrf_rep_increment_si3_2', 'bath_frequency': 1.7343498441427734}}}]})
+			op.e_gate(mcas, 5674.0632739823159, 0.90000000000000002, 0.128, 0)
 			op.n_gate(mcas, -1.4903469942964875, 0.80000000000000004, 300, 1.5707963267948966)
+			op.cddrf_gate(mcas, 5674.0632739823159, 0.90000000000000002, 0.128, 0.128, -0.24332699999999999, -1.4903469942964875, 42.600000000000001, 2, 'xy4', 0.82200000000000006, 2.9700000000000002, 0)
 
 			self.queue._gated_counter.set_n_values(mcas, self.number_of_simultaneous_measurements, n_vals = _I_['n_vals'])
 		return mcas
@@ -54,6 +56,16 @@ def settings(pdc={}):
 	nuclear.parameters = OrderedDict(
 		(
 			('sweeps', range(30)),
+			('state', ['-3/2']),
+			('repump_time', [30]),
+			('init_time', [200]),
+			('t_read', [4.096]),
+			('n_ssr1', [3000]),
+			('n_vals', [500]),
+			('init_nuc_state', ['1']),
+			('MW_pi2_2_added_phase', [0.0]),
+			('ddrf_rep_increment_si3_1', [0]),
+			('ddrf_rep_increment_si3_2', [0]),
 		)
 	)
 def run_fun(abort, **kwargs):
