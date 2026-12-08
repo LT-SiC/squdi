@@ -87,6 +87,7 @@ class NuclearOPs(DataGeneration):
         self.A1LaserPower = 1 #nW
         self.A2LaserPower = 1 #nW
         #
+        self.do_repump =False
         self.refocus_cw_odmr =False
         self.refocus_pulsed_odmr =False
         #
