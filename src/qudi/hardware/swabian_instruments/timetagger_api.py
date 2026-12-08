@@ -174,6 +174,7 @@ class TT(Base):
         return TimeTagger.CountBetweenMarkers(self.tagger, **kwargs)
 
     def count_between_markers_nops(self, n_values=1):
+
         ## Adapted to work best with nuclear ops, might be rewritten with return statement, but takes time to see
         ## how it affects usage of the class.
         print("Setting the gated counter with n values", n_values)
@@ -185,7 +186,7 @@ class TT(Base):
         self.gated_counter_countbetweenmarkers = TimeTagger.CountBetweenMarkers(
             self.tagger,
             click_channel=self._count_between_markers["click_channel"],
-            begin_channel=self._count_between_markers["begin_channel"],
+            begin_channel=5,#self._count_between_markers["begin_channel"],
             end_channel=self._count_between_markers["end_channel"],
             n_values=n_values,
         )

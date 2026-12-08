@@ -17,16 +17,12 @@ import time
 import traceback
 from qudi.core.module import LogicBase
 from qudi.core.connector import Connector
-from qudi.core.configoption import ConfigOption
 import multiprocess
 from queue import Queue   
 import shutil
 
 import collections
 import collections.abc
-import copy
-import types
-import numpy as np
 from qudi.util.mutex import Mutex
 
 # ----------------------------

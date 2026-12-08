@@ -335,6 +335,8 @@ class GatedCounter(LogicBase):
 
             #TODO redo the interfaces . Init counter to gated counter now, or make it inside the TT class?
             self._fast_counter_device.count_between_markers(
+            # )
+            self._fast_counter_device.count_between_markers_nops(
                 n_values=self.n_values - self.n_values % nlp_per_point if hasattr(self, '_n_values') else nlp_per_point * self.points
             )
 

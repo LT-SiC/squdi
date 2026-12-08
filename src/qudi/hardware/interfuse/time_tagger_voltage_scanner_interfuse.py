@@ -70,6 +70,7 @@ from qudi.interface.scanning_probe_interface import (ScanningProbeInterface, Sca
                                                      ScannerChannel, ScanData, CoordinateTransformMixin)
 from PySide6 import QtCore
 
+
 DEFAULT_UNITS = {'x': 'm', 'y': 'm', 'z': 'm', 'a': 'V'}
 
 
@@ -321,7 +322,6 @@ class _TimeTaggerScanningProbeInterfuseBase(ScanningProbeInterface):
         """One CountBetweenMarkers per detector. They count between successive pixel clock edges."""
         return {name: self._tagger.count_between_markers(click_channel=channel,
                                                          begin_channel=self._begin_channel,
-                                                         end_channel=TT.CHANNEL_UNUSED,
                                                          n_values=n_values)
                 for name, channel in self._click_channels.items()}
 
@@ -373,6 +373,9 @@ class _TimeTaggerScanningProbeInterfuseBase(ScanningProbeInterface):
             for j, slow_value in enumerate(slow):
                 if stop_event.is_set():
                     return
+                # the Time Tagger has to be armed before the pixel clock starts
+                counters = self._arm_counters(n_bins)
+                QTest.qSleep(100) # FIXME implement better hardware synchronization
                 waveforms = {axes[0]: self._to_voltage(axes[0], np.concatenate([fast_forward, fast_backward]))}
                 if slow_value is not None:
                     # the slow axis stays during the forward line and moves to the next line during the backward line
@@ -380,8 +383,6 @@ class _TimeTaggerScanningProbeInterfuseBase(ScanningProbeInterface):
                     waveforms[axes[1]] = self._to_voltage(axes[1], np.concatenate([
                         np.full(n_fast, slow_value), np.linspace(slow_value, next_value, back_resolution)]))
 
-                # the Time Tagger has to be armed before the pixel clock starts
-                counters = self._arm_counters(n_bins)
                 self._ao.start_waveform(waveforms, frequency)
                 complete = self._wait_for_line(counters, (n_bins + 1) / frequency, stop_event)
                 self._ao.wait_until_waveform_done(self._timeout_margin)
