@@ -62,6 +62,8 @@ from typing import Dict
 
 import numpy as np
 
+from Swabian import TimeTagger as TT
+
 from qudi.core.configoption import ConfigOption
 from qudi.core.connector import Connector
 from qudi.interface.scanning_probe_interface import (ScanningProbeInterface, ScanConstraints, ScannerAxis,
@@ -87,7 +89,7 @@ class _TimeTaggerScanningProbeInterfuseBase(ScanningProbeInterface):
     _sum_channels = ConfigOption(name='sum_channels', default=None, missing='nothing')
     _initial_backwards_line_resolution = ConfigOption(name='backwards_line_resolution', default=50, missing='nothing')
     _ramp_time_full_range = ConfigOption(name='ramp_time_full_range', default=0.1, missing='nothing')
-    _timeout_margin = ConfigOption(name='timeout_margin', default=5.0, missing='nothing')
+    _timeout_margin = ConfigOption(name='timeout_margin', default=10.0, missing='nothing')
 
     sigChangeTemperatureRegime = QtCore.Signal(bool)
 
@@ -317,8 +319,10 @@ class _TimeTaggerScanningProbeInterfuseBase(ScanningProbeInterface):
 
     def _arm_counters(self, n_values):
         """One CountBetweenMarkers per detector. They count between successive pixel clock edges."""
-        return {name: self._tagger.count_between_markers(click_channel=channel, begin_channel=self._begin_channel,
-                                                         end_channel=None, n_values=n_values)
+        return {name: self._tagger.count_between_markers(click_channel=channel,
+                                                         begin_channel=self._begin_channel,
+                                                         end_channel=TT.CHANNEL_UNUSED,
+                                                         n_values=n_values)
                 for name, channel in self._click_channels.items()}
 
     @staticmethod
