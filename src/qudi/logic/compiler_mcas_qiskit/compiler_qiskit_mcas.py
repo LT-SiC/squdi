@@ -381,7 +381,6 @@ class McasTranslator:
         iterator_parameters = [
             "('state', [{}]),".format(repr(state)),
             "('repump_time', [30]),",
-            "('init_time', [200]),",
             "('t_read', [4.096]),",
             "('n_ssr1', [1500]),",
             "('n_ssr2', [1500]),",
