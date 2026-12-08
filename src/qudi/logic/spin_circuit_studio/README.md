@@ -37,6 +37,15 @@ server. The listener is fixed to `127.0.0.1`; there is no host option.
 - A Qiskit export may include `"action": "setup"` to invoke the connected MCAS
   compiler. The response includes `setup_file` on success; unsupported gates
   or missing calibrations return an error.
+- Generated MCAS scripts initialize the electron and Si1, perform Si1 SSR, then
+  initialize each configured weak nuclear spin before running circuit gates.
+  Initialization parameters include `state`, `repump_time`, `init_time`,
+  `t_read`, `n_ssr1`, `init_nuc_state`, and `MW_pi2_2_added_phase`. Each weak
+  spin and transition has a `ddrf_rep_increment_<spin>_<transition>` parameter.
+  Until that phase is calibrated in TransitionTracker, its generated default
+  is `0.0` and export emits a warning. A spin without the DDRF calibration
+  needed for initialization prevents script generation. `state` must match
+  the TransitionTracker state used during export; re-export to change it.
 - The frontend and static assets are served from the same origin. The server
   binds only to IPv4 loopback.
 
