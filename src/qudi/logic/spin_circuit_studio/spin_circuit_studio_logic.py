@@ -44,7 +44,7 @@ class SpinCircuitStudioLogic(LogicBase):
     openqasm_code = StatusVar(name="openqasm_code", default="")
 
     sigOpenQasmUpdated = QtCore.Signal(str, dict)
-    sigSetupExported = QtCore.Signal(str, str)
+    sigSetupExported = QtCore.Signal(str)
 
     def __init__(self, qudi_main_weakref, name, config=None, callbacks=None, **kwargs):
         super().__init__(
@@ -86,6 +86,19 @@ class SpinCircuitStudioLogic(LogicBase):
         self.server_url = f"http://{address}:{port}"
         self.log.info("Spin Circuit Studio available at %s", self.server_url)
 
+        self._connect_signals()
+
+    def _connect_signals(self):
+        self._queue_logic.SigMeasurementUpdated.connect(
+            self.measurement_updated,
+            QtCore.Qt.ConnectionType.QueuedConnection,
+        )
+
+    def measurement_updated(self, save_dir) -> None:
+        """Receive a measurement update from the queue logic and forward it to the studio."""
+        print(save_dir)
+        #self._identity_store.update_measurement()
+        
     def on_deactivate(self) -> None:
         server = getattr(self, "_server", None)
         thread = getattr(self, "_server_thread", None)
@@ -139,7 +152,9 @@ class SpinCircuitStudioLogic(LogicBase):
             "Compiled Circuit Studio circuit to %s",
             os.path.join(destination, file_name + ".py"),
         )
-        self.sigSetupExported.emit(code, code_format)
+        full_name = destination + file_name + ".py"
+        print("Full name:", full_name)
+        self.sigSetupExported.emit(full_name)
         return file_name
 
 

@@ -104,7 +104,7 @@ class OptimizerRunner(QObject):
     the GUI thread or from the thread of a logic module.
     """
     _sigStart = Signal()
-    _sigStop = Signal()
+    _sigStop = Signal()        
 
     def __init__(self, optimize_logic):
         super().__init__()
@@ -312,6 +312,7 @@ class QueueLogic(LogicBase):
 
     update_selected_user_script_combo_box_signal = Signal(collections.OrderedDict)
     update_queue_list = Signal(collections.OrderedDict)
+    SigMeasurementUpdated = Signal(str)  # emits the save directory of a completed measurement save
     user_script_list = misc.ret_property_array_like_typ('user_script_list', str)
     guis = []  #stores names of all open guis (later on used to dump them periodically)
     _StopTimeout = 60.
@@ -347,7 +348,7 @@ class QueueLogic(LogicBase):
         self._control_lock = threading.RLock()
         # AWG and counter: held by the queue thread while a script runs and by the ODMRRefocuser while it measures
         self._hw_lock = threading.Lock() # hardware lock
-        self._odmr_refocuser = None
+        self._odmr_refocuser = None    
 
         
 

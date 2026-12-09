@@ -1409,6 +1409,10 @@ class NuclearOPs(DataGeneration):
             print("save rows={} total={:.2f}s cumulative: {}".format(
                 len(self.iterator_df_done), t['qutip_enh'],
                 " ".join("{}={:.2f}".format(k, v) for k, v in t.items())))
+            # perform a check if measurement was started from circuit_logic.
+            # in this case emit the signal.
+            self.queue.SigMeasurementUpdated.emit(self.save_dir)
+
     def save_sequence_file(self):
         seq_message = []
         for key in self._md[self.mcas.name].sequences.keys():

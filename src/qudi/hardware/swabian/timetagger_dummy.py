@@ -430,6 +430,8 @@ class TT(TimeTaggerInterface):
             measurement_time=self._measurement_time,
             sampler=self._sample_gates,
         )
+    def count_between_markers_nops(self, n_values=1, **kwargs):
+        self.count_between_markers(n_values=n_values)
 
     def histogram(self, **kwargs):
         n_bins = int(kwargs.get('number_of_bins', _opt(self._hist, 'number_of_bins', 1000)))
