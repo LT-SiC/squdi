@@ -25,8 +25,7 @@ class SpinCircuitStudioLogic(LogicBase):
     # TODO: How to get measurement data from the queue logic and disoplay it in the studio?
     """Serve the browser studio and publish generic OpenQASM updates."""
     queue_logic = Connector(interface='QueueLogic')
-    # TODO: Implement transition tracker logic connector
-    # transitiontracker_logic = Connector(interface='QueueLogic')
+    transitiontracker_logic = Connector(interface='TransitionTracker')
 
     _port = ConfigOption(name="port", default=8765, missing="nothing")
     _electron_state = ConfigOption(
@@ -59,6 +58,7 @@ class SpinCircuitStudioLogic(LogicBase):
 
         # available_qubits = transitiontracker_logic.get_available_qubits()
         self._queue_logic = self.queue_logic()
+        self._tt = self.transitiontracker_logic()
         # Client-specific export and compiled-job ledger; no queue/hardware calls.
         self._identity_store = IdentityJobStore()
         self._server = create_server(
@@ -87,6 +87,19 @@ class SpinCircuitStudioLogic(LogicBase):
 
         self._connect_signals()
 
+        self.load_available_spins()
+        self.load_available_gates()
+
+    def load_available_spins(self):
+        """Load available spins from the transition tracker logic."""
+        self.available_spins = self._tt.get_available_spins()
+        self.log.info("Available spins: %s", self.available_spins)
+
+    def load_available_gates(self):
+        """Load available gates from the transition tracker logic."""
+        self.available_gates = self._tt.get_available_gates()
+        self.log.info("Available gates: %s", self.available_gates)
+
     def _connect_signals(self):
         self._queue_logic.SigMeasurementUpdated.connect(
             self.measurement_updated,
@@ -95,7 +108,7 @@ class SpinCircuitStudioLogic(LogicBase):
 
     def measurement_updated(self, save_dir) -> None:
         """Receive a measurement update from the queue logic and forward it to the studio."""
-        print(save_dir)
+        print("save dir in studio_logic:",save_dir)
         #self._identity_store.update_measurement()
         
     def on_deactivate(self) -> None:
@@ -147,6 +160,10 @@ class SpinCircuitStudioLogic(LogicBase):
             electron_state=self._electron_state,
             electron_transition_index=self._electron_transition_index,
         )
+        full_path = os.path.join(destination, file_name + ".py")
+        print("USING HARDCODED DESTINATION:")
+        destination = r"C:/Users/ehess/OneDrive/Dokumente/Software/squdi/src/qudi/notebooks/UserScripts/29Si5"
+        file_name = "Transition_calibration"
         full_path = os.path.join(destination, file_name + ".py")
         self.log.info("Compiled Circuit Studio circuit to %s", full_path)
         #self._queue_logic.add_task(full_path)    

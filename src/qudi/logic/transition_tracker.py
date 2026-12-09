@@ -2728,6 +2728,9 @@ class TransitionTracker(LogicBase):
                 "implemented in this version of TransitionTracker."
             )
 
+    def get_available_spins(self):
+        return list(self.get_available_gates().keys())
+
     def get_available_gates(
         self, electron_state='-1.5', electron_transition_index='2'
     ):
