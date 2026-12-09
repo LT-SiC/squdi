@@ -14,6 +14,7 @@ from qudi.core.statusvariable import StatusVar
 
 from .backend.circuit import normalize, qasm2
 from .http_server import create_server
+from .identity_jobs import IdentityJobStore
 
 from qudi.logic.compiler_mcas_qiskit.compiler_qiskit_mcas import (
     construct_full_mcas_file,
@@ -59,10 +60,13 @@ class SpinCircuitStudioLogic(LogicBase):
 
         # available_qubits = transitiontracker_logic.get_available_qubits()
         self._queue_logic = self.queue_logic()
+        # Client-specific export and compiled-job ledger; no queue/hardware calls.
+        self._identity_store = IdentityJobStore()
         self._server = create_server(
             port=self._port,
             on_qasm_export=self._record_qasm,
             on_setup_export=self._handle_setup_export,
+            identity_store=self._identity_store,
         )
         self._server_thread = threading.Thread(
             target=self._server.serve_forever,
@@ -159,3 +163,15 @@ class SpinCircuitStudioLogic(LogicBase):
     def get_openqasm(self) -> str:
         """Compatibility alias for :meth:`get_openqasm_code`."""
         return self.get_openqasm_code()
+    # The legacy getters above still describe the latest global export. This
+    # explicit client-scoped API must be used for concurrent browser sessions.
+    def get_client_circuit(self, client_id: str) -> dict | None:
+        record = self._identity_store.get_session(client_id)
+        return record["circuit"] if record else None
+
+    def get_client_openqasm(self, client_id: str) -> str:
+        record = self._identity_store.get_session(client_id)
+        return record["qasm"] if record else ""
+
+    def get_client_jobs(self, client_id: str) -> list[dict]:
+        return self._identity_store.jobs_for_client(client_id)

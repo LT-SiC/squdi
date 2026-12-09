@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#102b33"><title>SiC Circuit Studio</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="manifest" href="/manifest.webmanifest"><link rel="stylesheet" href="/styles.css">
-<script src="/app.js" defer></script><script src="/measurement_extras.js" defer></script>
+<script src="/identity_ui.js" defer></script><script src="/app.js" defer></script><script src="/histogram.js" defer></script><script src="/measurement_extras.js" defer></script>
 </head>
 <body>
 <header class="topbar">
@@ -14,7 +14,12 @@
   </button>
   <div class="rightnav">
     <label class="theme-select"><span class="theme-icon">◐</span><span class="sr-only">Appearance</span><select id="theme" aria-label="Appearance"><option value="auto">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
-    <span class="version">v0.4.1</span>
+    <div class="studio-identity-tools" aria-label="Local user workspace">
+      <label for="studio-username">User <input id="studio-username" autocomplete="off" spellcheck="false" maxlength="40" aria-label="Workspace username" placeholder="username"></label>
+      <button id="studio-switch-user" type="button" title="Switch local browser workspace; not an authenticated login">Switch</button>
+      <small id="studio-id-badge" aria-label="Browser client ID"></small>
+    </div>
+    <span class="version">v0.5.0</span>
     <details class="site-menu" id="site-menu">
       <summary class="menu-toggle" title="Navigation menu" aria-label="Navigation menu">
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
@@ -97,9 +102,9 @@
    <details class="panel pulse-panel" id="pulse-panel">
      <summary class="pulse-summary"><span><strong>Pulse sequence preview</strong><small>Illustrative MW / RF envelopes by spin wire</small></span><span class="chevron">⌄</span></summary>
      <div class="pulse-content">
-       <div class="pulse-actions"><label>Envelope <select id="pulse-envelope"><option value="rect">Rectangular</option><option value="gauss">Gaussian</option><option value="soft">Smoothed rectangular</option><option value="grape" disabled>GRAPE (later)</option></select></label><span class="pulse-legend"><i class="mw-dot"></i> MW / electron <i class="rf-dot"></i> RF / nuclear</span></div>
+       <div class="pulse-actions"><label>Envelope <select id="pulse-envelope" disabled title="GRAPE will be the Basic default after experimental calibration; the current drawing remains conceptual"><option value="concept" selected>GRAPE optimized (planned)</option></select></label><span class="pulse-legend"><i class="mw-dot"></i> MW / electron <i class="rf-dot"></i> RF / nuclear</span></div>
        <div id="pulse-svg-container" class="pulse-svg-container" role="img" aria-label="Illustrative control pulse sequence generated from the circuit"></div>
-       <p class="pulse-disclaimer">Concept preview only: q₀ is assumed to be the central electron (MW), q₁… nuclear spins (RF). Gates in one column share a notional slot; actual pulse timings, phases, concurrency, calibration and GRAPE require the experimental compiler. Not hardware-ready.</p>
+       <p class="pulse-disclaimer"><strong>Not a GRAPE waveform:</strong> GRAPE will be the fixed Basic-mode default once implemented and calibrated. The currently displayed envelopes are illustrative. Concept preview only: q₀ is assumed to be the central electron (MW), q₁… nuclear spins (RF). Gates in one column share a notional slot; actual pulse timings, phases, concurrency, calibration and GRAPE require the experimental compiler. Not hardware-ready.</p>
      </div>
    </details>
    <section class="panel export-panel"><div class="panel-head"><div><h2>Export</h2><p>Copy or compile the generated circuit representation.</p></div><div class="export-actions"><label class="select-wrap"><span class="sr-only">Export format</span><select id="format"><option value="qasm">OpenQASM 2.0</option><option value="qiskit">Qiskit (Python)</option><option value="mcas">MCAS (legacy NV)</option></select></label><button id="copy" class="button primary">Copy code</button><button id="download-qasm" class="button" title="Download a timestamped OpenQASM file locally. Does not write into qudi or submit a measurement.">Download QASM</button><button id="send-to-setup" class="button" disabled title="Select Qiskit format to compile a TransitionTracker-backed MCAS script">Export to setup</button></div></div><div class="code-wrap"><div class="code-titlebar"><span class="terminal-dots" aria-hidden="true"><i></i><i></i><i></i></span><span id="code-lang">OpenQASM 2.0</span></div><pre id="output" tabindex="0"></pre></div><p class="export-note" id="export-note">Qiskit export can be compiled into a TransitionTracker-backed MCAS script. Generated scripts are not executed automatically. Downloaded QASM remains a local file only.</p></section>
@@ -114,6 +119,15 @@
 <section id="page-measurement" class="page measurement-page hidden">
   <div class="editor-header"><div><div class="crumb"><button id="measurement-home">Workspace</button><span>/</span>Measurement &amp; analysis</div><h1>Measurement &amp; analysis</h1><p>Circuit measurement results are planned; the existing confocal preview remains a separate simulation.</p></div><span class="simulation-chip">SIMULATED DATA · NO HARDWARE CONNECTION</span></div>
   <section class="panel measurement-future"><div><span class="simulation-chip">INTEGRATION PLANNED</span><h2>Circuit measurement results</h2><p>Future display for data returned by squdi <code>queue_logic</code>, such as signal traces, fitted contrasts and run metadata. No connection or measurement submission is present in the stand-alone edition.</p></div><div class="measurement-future-state"><span class="offline-dot"></span> Awaiting qudi data bridge</div></section>
+ <section class="panel studio-measurement-summary">
+   <div><h2>Ideal circuit probabilities</h2><p>Calculated from an idealized state-vector model, not measured data. Real joint readout requires experimental data and correlations.</p></div>
+   <button id="hist-refresh" type="button" class="button">Refresh ideal preview</button>
+   <div id="studio-histogram" class="studio-histogram" aria-label="Ideal output-state probability histogram">Open the Measurement page to see the ideal-state distribution.</div>
+ </section>
+ <section class="panel studio-measurement-summary">
+   <div><h2>Compiled jobs · this browser workspace</h2><p>Persistent compilation history only. These entries are NOT hardware queue submissions and have no queue positions yet.</p></div>
+   <div id="studio-jobs" aria-live="polite">No compiled jobs yet.</div>
+ </section>
  <div class="measurement-demo-heading"><h2>Existing demonstration modules</h2><span>Synthetic content · optional preview</span></div>
  <div class="measurement-layout measurement-layout-v2"><div class="measurement-overview"><section class="panel spin-register-panel"><div class="panel-head"><div><h2>Spin register</h2><p>Illustrative 25-nucleus lattice around a central V₂ defect</p></div><span class="simulation-chip">SYNTHETIC POSITIONS</span></div>
 <div class="register-view-controls"><div aria-label="Register display mode" class="segmented-text" role="group"><button class="active" id="reg-3d" type="button">3D</button><button id="reg-2d" type="button">2D projections</button></div><div aria-label="Projection plane" class="segmented-text hidden" id="reg-planes" role="group"><button class="active" data-plane="xy" type="button">XY</button><button data-plane="xz" type="button">XZ</button><button data-plane="yz" type="button">YZ</button></div><div class="register-zoom"><button aria-label="Zoom out" id="reg-zoom-out" type="button">−</button><button aria-label="Zoom in" id="reg-zoom-in" type="button">+</button><button id="reg-reset" type="button">Reset view</button></div></div>
@@ -135,6 +149,6 @@
 </section><section class="linecuts-panel"><div class="panel-head"><div><h2>Line profiles</h2><p>Intensity at the crosshair coordinates</p></div></div><div class="profile-grid"><div><h3>X line cut</h3><svg aria-label="Simulated X intensity profile" id="profile-x" role="img" viewbox="0 0 460 180"></svg></div><div><h3>Y line cut</h3><svg aria-label="Simulated Y intensity profile" id="profile-y" role="img" viewbox="0 0 460 180"></svg></div></div></section></div></section><p class="measurement-note">Inspired by the scanner GUI architecture in Erik’s dummy configuration. Generated fluorescence values, positions and scan progress are illustrative only; this page does not access qudi, squdi, instruments or recorded measurements.</p></div>
 </section>
 </main>
-<footer><span>SiC Circuit Studio · Bachelor’s thesis project by Dennis Schäfer · University of Stuttgart, PI3</span><span>v0.4.1</span></footer>
+<footer><span>SiC Circuit Studio · Bachelor’s thesis project by Dennis Schäfer · University of Stuttgart, PI3</span><span>v0.5.0</span></footer>
 </body>
 </html>

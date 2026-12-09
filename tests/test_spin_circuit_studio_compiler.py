@@ -792,7 +792,9 @@ class McasCompilerTests(unittest.TestCase):
         self.assertIn('id="send-to-setup"', index_html)
         self.assertIn("$('send-to-setup').onclick=()=>compile('setup')", app_js)
         self.assertIn('if(action)exportRequest.action=action', app_js)
-        self.assertNotIn('client_id', app_js)
+        self.assertIn('SpinStudioIdentity.payload()', app_js)
+        self.assertIn('id="studio-username"', index_html)
+        self.assertIn('id="studio-jobs"', index_html)
 
 
 if __name__ == '__main__':

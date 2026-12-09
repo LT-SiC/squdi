@@ -8,9 +8,9 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 
-from .backend.circuit import CircuitError, VERSION, export, normalize, summarize
+from .backend.circuit import CircuitError, VERSION, export, normalize, summarize, qasm2
 
 LOGGER = logging.getLogger(__name__)
 FRONTEND_ROOT = Path(__file__).resolve().parent / "frontend"
@@ -20,6 +20,8 @@ STATIC_FILES = {
     "/app.js": "app.js",
     "/measurement_extras.js": "measurement_extras.js",
     "/styles.css": "styles.css",
+    "/identity_ui.js": "identity_ui.js",
+    "/histogram.js": "histogram.js",
     "/favicon.svg": "favicon.svg",
     "/startup.html": "startup.html",
     "/startup.js": "startup.js",
@@ -52,6 +54,7 @@ def create_server(
     port: int = 8765,
     on_qasm_export: Callable[[dict, str], None] | None = None,
     on_setup_export: Callable[[dict, str, str], str | None] | None = None,
+    identity_store=None,
 ) -> StudioHTTPServer:
     """Create, but do not start, the frontend/API server on IPv4 loopback."""
 
@@ -84,6 +87,21 @@ def create_server(
                     {"ok": True, "version": VERSION, "hardware_connected": False},
                 )
                 return
+            if path in {"/api/jobs", "/api/session"}:
+                if identity_store is None:
+                    self.send_json(503, {"error": "Identity registry unavailable"})
+                    return
+                params = parse_qs(urlsplit(self.path).query)
+                cid = params.get("client_id", [None])[0]
+                try:
+                    if path == "/api/jobs":
+                        items = identity_store.jobs_for_client(cid)
+                        self.send_json(200, {"jobs": [{k:v for k,v in j.items() if k != "circuit"} for j in items]})
+                    else:
+                        self.send_json(200, {"session": identity_store.get_session(cid)})
+                except ValueError as error:
+                    self.send_json(400, {"error": str(error)})
+                return
             if path not in STATIC_FILES:
                 self.send_json(404, {"error": "Not found"})
                 return
@@ -108,6 +126,12 @@ def create_server(
                 payload = json.loads(self.rfile.read(size))
                 if not isinstance(payload, dict):
                     raise CircuitError("Request body must be a JSON object.")
+                client_id = None
+                username = "guest"
+                if identity_store is not None and payload.get("client_id") is not None:
+                    from .identity_jobs import normalize_client_id, normalize_username
+                    client_id = normalize_client_id(payload.get("client_id"))
+                    username = normalize_username(payload.get("username", "guest"))
                 circuit = normalize(payload.get("circuit"))
                 fmt = payload.get("format", "qasm")
                 code = export(circuit, fmt)
@@ -117,7 +141,15 @@ def create_server(
 
             if fmt == "qasm" and on_qasm_export is not None:
                 on_qasm_export(circuit, code)
+            if identity_store is not None and client_id is not None:
+                try:
+                    identity_store.save_export(client_id, username, circuit, qasm2(circuit))
+                except (OSError, ValueError) as error:
+                    LOGGER.exception("Unable to persist Studio client export")
+                    self.send_json(500, {"error": "Cannot save client export: " + str(error)})
+                    return
             setup_file = None
+            compiled_job = None
             if (
                 fmt in {"qasm", "qiskit"}
                 and payload.get("action") == "setup"
@@ -129,6 +161,14 @@ def create_server(
                     LOGGER.exception("Circuit Studio setup export failed")
                     self.send_json(400, {"error": str(error)})
                     return
+            if setup_file is not None and identity_store is not None and client_id is not None:
+                try:
+                    compiled_job = identity_store.record_compiled(
+                        client_id, username, circuit, fmt, setup_file)
+                except (OSError, ValueError) as error:
+                    LOGGER.exception("Unable to record compiled job")
+                    self.send_json(500, {"error": "MCAS file generated but job record failed: " + str(error)})
+                    return
             response = {
                 "circuit": circuit,
                 "code": code,
@@ -136,6 +176,8 @@ def create_server(
             }
             if setup_file is not None:
                 response["setup_file"] = setup_file
+            if compiled_job is not None:
+                response["job"] = {k:v for k,v in compiled_job.items() if k != "circuit"}
             self.send_json(
                 200,
                 response,
