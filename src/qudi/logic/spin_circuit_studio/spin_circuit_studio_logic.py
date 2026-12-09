@@ -44,7 +44,6 @@ class SpinCircuitStudioLogic(LogicBase):
     openqasm_code = StatusVar(name="openqasm_code", default="")
 
     sigOpenQasmUpdated = QtCore.Signal(str, dict)
-    sigSetupExported = QtCore.Signal(str)
 
     def __init__(self, qudi_main_weakref, name, config=None, callbacks=None, **kwargs):
         super().__init__(
@@ -148,13 +147,16 @@ class SpinCircuitStudioLogic(LogicBase):
             electron_state=self._electron_state,
             electron_transition_index=self._electron_transition_index,
         )
-        self.log.info(
-            "Compiled Circuit Studio circuit to %s",
-            os.path.join(destination, file_name + ".py"),
+        full_path = os.path.join(destination, file_name + ".py")
+        self.log.info("Compiled Circuit Studio circuit to %s", full_path)
+        #self._queue_logic.add_task(full_path)    
+        self._queue_logic.add_to_queue(
+            name=file_name,
+            pd={},
+            folder=destination,
+            raise_errors=True,
+            load_in_gui_thread=True,
         )
-        full_name = destination + file_name + ".py"
-        print("Full name:", full_name)
-        self.sigSetupExported.emit(full_name)
         return file_name
 
 

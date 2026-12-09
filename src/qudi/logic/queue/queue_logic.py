@@ -313,6 +313,7 @@ class QueueLogic(LogicBase):
     update_selected_user_script_combo_box_signal = Signal(collections.OrderedDict)
     update_queue_list = Signal(collections.OrderedDict)
     SigMeasurementUpdated = Signal(str)  # emits the save directory of a completed measurement save
+    _sigAddToQueueRequest = Signal(object, object, object, bool, bool, object)
     user_script_list = misc.ret_property_array_like_typ('user_script_list', str)
     guis = []  #stores names of all open guis (later on used to dump them periodically)
     _StopTimeout = 60.
@@ -332,7 +333,12 @@ class QueueLogic(LogicBase):
 
     def __init__(self, config , **kwargs):
         super(QueueLogic, self).__init__(config=config, **kwargs)
+        self._sigAddToQueueRequest.connect(
+            self._add_to_queue_request,
+            Qt.ConnectionType.QueuedConnection,
+        )
         self._threadlock=Mutex()
+        self._main_thread_caller = _MainThreadCaller()
         self.script_history = []
 
         self.signals = QueueSignals()   # exposes task_added, task_updated, log_output
@@ -725,7 +731,36 @@ class QueueLogic(LogicBase):
         self._queue_thread.stop_request = multiprocess.Event()
         self._queue_thread.start()
 
-    def add_to_queue(self, name=None, pd=None, folder=None):
+    def add_to_queue(self, name=None, pd=None, folder=None, raise_errors=False, load_in_gui_thread=False):
+        app = QCoreApplication.instance()
+        if app is not None and QThread.currentThread() == app.thread():
+            load_in_gui_thread = True
+            self._add_to_queue(name, pd, folder, raise_errors, load_in_gui_thread)
+            return
+
+        if QThread.currentThread() != self.thread():
+            response = {'event': threading.Event(), 'error': None}
+            self._sigAddToQueueRequest.emit(
+                name, pd, folder, raise_errors, load_in_gui_thread, response
+            )
+            if not response['event'].wait(timeout=60):
+                raise TimeoutError("QueueLogic did not process the add-to-queue request within 60 seconds.")
+            if response['error'] is not None:
+                raise response['error']
+            return
+
+        self._add_to_queue(name, pd, folder, raise_errors, load_in_gui_thread)
+
+    @Slot(object, object, object, bool, bool, object)
+    def _add_to_queue_request(self, name, pd, folder, raise_errors, load_in_gui_thread, response):
+        try:
+            self._add_to_queue(name, pd, folder, raise_errors, load_in_gui_thread)
+        except Exception as error:
+            response['error'] = error
+        finally:
+            response['event'].set()
+
+    def _add_to_queue(self, name=None, pd=None, folder=None, raise_errors=False, load_in_gui_thread=False):
         #self.confocal.counter_state = 'idle'
         #self.md.stop_awgs()
         folder = self.user_script_folder if folder is None else folder
@@ -734,7 +769,7 @@ class QueueLogic(LogicBase):
         if name == '':
             return
         try:
-            module_name = self.init_task(name, folder)
+            module_name = self.init_task(name, folder, load_in_gui_thread=load_in_gui_thread)
 
             # Order matters: script_queue entry, then ScriptTask, then q.put().
             # An idle queue thread picks the item up immediately and must find its task and
@@ -770,6 +805,8 @@ class QueueLogic(LogicBase):
             print("Queuelogic: Could not add script to queue.")
             exc_type, exc_value, exc_tb = sys.exc_info()
             traceback.print_exception(exc_type, exc_value, exc_tb)
+            if raise_errors:
+                raise
 
     def set_user_script_list(self):
         file_list = []
@@ -910,7 +947,7 @@ class QueueLogic(LogicBase):
         task = self._task_by_module.get(item.get('module_name'))
         self._set_task_status(task, Status.ABORTED)
 
-    def init_task(self, name, folder=None):
+    def init_task(self, name, folder=None, load_in_gui_thread=False):
         folder = self.user_script_folder if folder is None else folder
         funa = "{}/{}.py".format(folder, name)
         task_name = "__script__{}_{}".format(self.nowstr, name)
@@ -920,7 +957,11 @@ class QueueLogic(LogicBase):
         while task_name in sys.modules:
             task_name = "{}_{}".format(base_name, n)
             n += 1
-        _ = imp.load_source(task_name, funa)
+        load_script = lambda: imp.load_source(task_name, funa)
+        if load_in_gui_thread:
+            self._main_thread_caller.call(load_script)
+        else:
+            load_script()
         return task_name
 
     def set_stop_request(self):
