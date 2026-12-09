@@ -160,6 +160,7 @@ class TT(Base):
     def combiner(self, channels):
         return TimeTagger.Combiner(self.tagger, channels)
 
+    # TODO: Which count_between_markers function is correct? The one with the kwargs or the one without?
     # @remote_tagger
     def count_between_markers(self, click_channel, begin_channel, end_channel, n_values):
         return TimeTagger.CountBetweenMarkers(self.tagger, click_channel, begin_channel, end_channel, n_values)
@@ -186,7 +187,7 @@ class TT(Base):
         self.gated_counter_countbetweenmarkers = TimeTagger.CountBetweenMarkers(
             self.tagger,
             click_channel=self._count_between_markers["click_channel"],
-            begin_channel=5,#self._count_between_markers["begin_channel"],
+            begin_channel=self._count_between_markers["begin_channel"], #FIXME why works when hardcoded to 5 but not otherwise?
             end_channel=self._count_between_markers["end_channel"],
             n_values=n_values,
         )

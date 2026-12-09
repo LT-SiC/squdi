@@ -28,13 +28,16 @@ def ret_ret_mcas(pdc):
         trans = {}
         for idx, _I_ in current_iterator_df.iterrows():
             mcas.start_new_segment(name='ODMR')
-            mcas.asc(length_mus=E.round_length_mus_to_x_multiple_ps(30), repump = True)
-            
+
+            mcas.asc(length_mus=E.round_length_mus_to_x_multiple_ps(2.048), repump = True)
+            mcas.asc(length_mus=E.round_length_mus_to_x_multiple_ps(0.512))
             mcas.asc(length_mus=E.round_length_mus_to_x_multiple_ps(_I_['dur']), name='MWPulse', pd2g1 = {"type":"sine", "frequencies":[_I_['freq']],"amplitudes":[_I_['amp']]})
-            
-            freq=[3000]
-            sna.ssr(mcas = mcas, queue=self.queue, frequencies=freq, wait_dur=0.0, robust=False,
+            sna.ssr(mcas = mcas, queue=self.queue, frequencies=[3000], wait_dur=0.0, robust=False,
                 nuc='offres', mixer_deg=-90, eom_ampl=0.0, step_idx=0, laser_dur=E.round_length_mus_to_x_multiple_ps(_I_['t_read']))
+            mcas.asc(length_mus=E.round_length_mus_to_x_multiple_ps(2.048), repump = True)
+            mcas.asc(length_mus=E.round_length_mus_to_x_multiple_ps(0.512))
+            sna.ssr(mcas = mcas, queue=self.queue, frequencies=[3000], wait_dur=0.0, robust=False,
+                nuc='offres', mixer_deg=-90, eom_ampl=0.0, step_idx=1, laser_dur=E.round_length_mus_to_x_multiple_ps(_I_['t_read']))
 
         self.queue._gated_counter.set_n_values(mcas, self.number_of_simultaneous_measurements)
 
@@ -44,16 +47,11 @@ def ret_ret_mcas(pdc):
 def settings(pdc={}):
     ana_seq=[
         ['result', '>', 1, 1, 0, 1],
+        ['result', '>', 1, 1, 0, 1],
         # ['init', '>', 1, 1, 0, 1],
         # ['init', '>', 5, 1, 0, 1],
     ]
-        #what does each entry do?
-        # ana_seq[0]: ? 'result' or 'init', init - for postselection
-        # ana_seq[1]: ? > or <
-        # ana_seq[2]: "threshold"
-        # ana_seq[3]: "nlp_per_point", number of laser pulses per point. N of repetitions. 
-        # ana_seq[4]: set to 100 --> no counts measured; set to 7 --> counts can be measured; --> delta - exclusion zone. n > threshold +delta, or n< threhold - delta. 
-        # ana_seq[5]: "number of results" --> ssr = cnot1 + laser1 + cnot2 + laser2, -> n=2, etc.. laser2-laser1,  histograms are centered around 0, 
+        # In difference mode, the raw count totals from these two result steps are subtracted (step 0 - step 1).
     sch.settings(
         nuclear=nuclear,
         ret_mcas=ret_ret_mcas(pdc),
@@ -62,9 +60,8 @@ def settings(pdc={}):
         meas_code=meas_code
     )
 
-    nuclear.x_axis_title = 'Freq [MHz]'
     #nuclear.analyze_type = 'consecutive'
-    nuclear.analyze_type = 'average' #experimental feature for the fast 
+    nuclear.analyze_type = 'difference'
     nuclear.save_smartly = False
     #PLE refocus
     nuclear.do_ple_refocusA1 = False #not used 

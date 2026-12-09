@@ -86,6 +86,8 @@ class BaseTrace:
 
     @property
     def number_of_results(self):
+        if self.analyze_type == 'difference':
+            return 1
         return sum([step[-1] for step in self.analyze_sequence if step[0] == 'result'])
 
     @property
@@ -329,6 +331,51 @@ class Trace(BaseTrace):
         ])
         return pd.DataFrame.from_dict(d)
 
+    def _analyze_difference(self):
+        """Return the raw total-count difference for exactly two result steps."""
+        result_steps = [idx for idx, step in enumerate(self.analyze_sequence) if step[0] == 'result']
+        if len(result_steps) != 2:
+            raise ValueError("analyze_type='difference' requires exactly two result steps.")
+
+        result_counts = self.df.loc[self.df.step.isin(result_steps)]
+        totals = result_counts.groupby(['sm', 'step'])['n'].sum().unstack()
+        totals = totals.reindex(
+            index=range(self.number_of_simultaneous_measurements),
+            columns=result_steps
+        )
+        if totals.isnull().any().any():
+            raise ValueError("The trace must contain both result steps for every simultaneous measurement.")
+
+        run_counts = result_counts.groupby(['sm', 'step'])['run'].nunique().unstack()
+        run_counts = run_counts.reindex(
+            index=range(self.number_of_simultaneous_measurements),
+            columns=result_steps
+        )
+
+        data_result = dh.Data(
+            parameter_names=['sm', 'step', 'result_num'],
+            observation_names=['result', 'events', 'average_counts'],
+            dtypes=collections.OrderedDict([
+                ('result', 'float'),
+                ('events', 'int'),
+                ('average_counts', 'float')
+            ])
+        )
+        data_result.init()
+        data_result.append([
+            collections.OrderedDict([('sm', sm), ('step', result_steps[0]), ('result_num', 0)])
+            for sm in range(self.number_of_simultaneous_measurements)
+        ])
+        data_result.set_observations([
+            collections.OrderedDict([
+                ('result', totals.loc[sm, result_steps[0]] - totals.loc[sm, result_steps[1]]),
+                ('events', run_counts.loc[sm].min()),
+                ('average_counts', np.nan)
+            ])
+            for sm in range(self.number_of_simultaneous_measurements)
+        ])
+        return data_result
+
     def append_thr_a_eff(self, df):
         df['thr_a'] = -2
         column_names = [cn for cn in df.columns if type(cn) == int]#int
@@ -402,6 +449,8 @@ class Trace(BaseTrace):
         return df
 
     def analyze_fast(self):
+        if self.analyze_type == 'difference':
+            return self._analyze_difference()
 
         df = self.df_complete()
         data_result = dh.Data(parameter_names=['sm', 'step', 'result_num'], observation_names=['result', 'events', 'thresholds','average_counts'],
@@ -444,6 +493,9 @@ class Trace(BaseTrace):
         return data_result
 
     def analyze(self):
+        if self.analyze_type == 'difference':
+            return self._analyze_difference()
+
         df = self.df_complete()
         data_result = dh.Data(parameter_names=['sm', 'step', 'result_num'], observation_names=['result', 'events', 'thresholds','average_counts'],
                               dtypes=collections.OrderedDict([('result', 'float'), ('events', 'int'), ('thresholds', 'int'),('average_counts', 'float')]))
