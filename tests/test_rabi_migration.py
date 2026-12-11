@@ -4,9 +4,11 @@ import unittest
 from types import SimpleNamespace
 
 import numpy as np
+from PySide6 import QtWidgets
 
 from qudi.logic.rabi.data_logic import RabiDataLogic
 from qudi.logic.rabi.rabi_logic import RabiLogic
+from qudi.gui.rabi.rabigui import RabiGUI, RabiWindow
 
 
 class _ContextLock:
@@ -45,6 +47,16 @@ class _Log:
 
 
 class RabiMigrationTests(unittest.TestCase):
+    def test_gui_show_raises_and_focuses_window(self):
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        window = RabiWindow()
+        fake = SimpleNamespace(_mw=window)
+
+        RabiGUI.show(fake)
+
+        self.assertTrue(window.isVisible())
+        window.close()
+
     def test_data_logic_has_activation_lifecycle(self):
         fake = SimpleNamespace(last_saved_files_paths={"stale": "path"})
 

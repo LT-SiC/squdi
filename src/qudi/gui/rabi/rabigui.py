@@ -190,6 +190,7 @@ class RabiGUI(GuiBase, rabi_default_functions):
         self._mw.rabi_cb_max_DoubleSpinBox.valueChanged.connect(self.update_colorbar)
         self.cb_min = self._rabi_logic.rabi_cb_low_percentile
         self.cb_max = self._rabi_logic.rabi_cb_high_percentile
+        self.show()
 
     def on_deactivate(self):
         """ Deactivate the module properly.
