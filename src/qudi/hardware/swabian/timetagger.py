@@ -165,16 +165,19 @@ class TT(TimeTaggerInterface):
                                 end_channel=self._count_between_markers['end_channel'],
                                 n_values = n_values)
 
-    def time_differences(self,**kwargs): #, click_channel, start_channel, next_channel, binwidth,n_bins, n_histograms):
-        return TimeDifferences(self.tagger, 
-                            click_channel=self._time_diff['click_channel'],
-                            start_channel=self._time_diff['start_channel'],
-                            next_channel=self._time_diff['next_channel'],
-                            sync_channel=self._time_diff['sync_channel'],
-                            binwidth=self._time_diff['binwidth'],
-                            n_bins=self._time_diff['n_bins'],
-                            n_histograms=self._time_diff['n_histograms']
-                            )
+    def time_differences(self, **kwargs):
+        time_diff = dict(self._time_diff)
+        time_diff.update(kwargs)
+        return TimeDifferences(
+            self.tagger,
+            click_channel=time_diff['click_channel'],
+            start_channel=time_diff['start_channel'],
+            next_channel=time_diff['next_channel'],
+            sync_channel=time_diff['sync_channel'],
+            binwidth=time_diff['binwidth'],
+            n_bins=time_diff['n_bins'],
+            n_histograms=time_diff['n_histograms'],
+        )
 
     def write_into_file(self, filename, channels):
         pass

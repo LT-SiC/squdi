@@ -9,6 +9,7 @@ class TT(Base):
     _serial = ConfigOption("serial", None, missing="info")
     _hist = ConfigOption("hist", dict(), missing="warn")
     _corr = ConfigOption("corr", dict(), missing="warn")
+    _time_diff = ConfigOption("time_diff", dict(), missing="warn")
     _count_between_markers = ConfigOption("count_between_markers", dict(), missing="warn")
     _counter = ConfigOption("counter", dict(), missing="warn")
     _combiner = ConfigOption("combiner", dict(), missing="warn")
@@ -193,16 +194,17 @@ class TT(Base):
         )
 
     # @remote_tagger
-    def time_differences(self, click_channel, start_channel, next_channel, binwidth, n_bins, n_histograms):
-
+    def time_differences(self, **kwargs):
+        time_diff = dict(self._time_diff)
+        time_diff.update(kwargs)
         return TimeTagger.TimeDifferences(
             self.tagger,
-            click_channel=click_channel,
-            start_channel=start_channel,
-            next_channel=next_channel,
-            binwidth=binwidth,
-            n_bins=n_bins,
-            n_histograms=n_histograms,
+            click_channel=time_diff["click_channel"],
+            start_channel=time_diff["start_channel"],
+            next_channel=time_diff["next_channel"],
+            binwidth=time_diff["binwidth"],
+            n_bins=time_diff["n_bins"],
+            n_histograms=time_diff["n_histograms"],
         )
 
     def write_into_file(self, filename, channels):

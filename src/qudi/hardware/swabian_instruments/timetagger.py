@@ -166,15 +166,17 @@ class TT(Base):
         return self.gated_counter_countbetweenmarkers
 
     def time_differences(self, **kwargs):  # , click_channel, start_channel, next_channel, binwidth,n_bins, n_histograms):
+        time_diff = dict(self._time_diff)
+        time_diff.update(kwargs)
         return TimeDifferences(
             self.tagger,
-            click_channel=self._time_diff["click_channel"],
-            start_channel=self._time_diff["start_channel"],
-            next_channel=self._time_diff["next_channel"],
-            sync_channel=self._time_diff["sync_channel"],
-            binwidth=self._time_diff["binwidth"],
-            n_bins=self._time_diff["n_bins"],
-            n_histograms=self._time_diff["n_histograms"],
+            click_channel=time_diff["click_channel"],
+            start_channel=time_diff["start_channel"],
+            next_channel=time_diff["next_channel"],
+            sync_channel=time_diff["sync_channel"],
+            binwidth=time_diff["binwidth"],
+            n_bins=time_diff["n_bins"],
+            n_histograms=time_diff["n_histograms"],
         )
 
     def write_into_file(self, filename, channels):

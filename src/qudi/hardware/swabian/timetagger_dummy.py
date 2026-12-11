@@ -464,9 +464,25 @@ class TT(TimeTaggerInterface):
         return _DummyCombiner(channels)
 
     def time_differences(self, **kwargs):
-        n_bins = int(_opt(self._time_diff, 'n_bins', 1000))
-        n_hist = int(_opt(self._time_diff, 'n_histograms', 1))
-        return _DummyMeasurement(self._rng, (n_hist, n_bins), mean=5.0)
+        n_bins = int(kwargs.get('n_bins', _opt(self._time_diff, 'n_bins', 1000)))
+        n_hist = int(
+            kwargs.get(
+                'n_histograms',
+                _opt(self._time_diff, 'n_histograms', 1),
+            )
+        )
+        bin_width_ps = int(
+            kwargs.get(
+                'binwidth',
+                _opt(self._time_diff, 'binwidth', 1),
+            )
+        )
+        return _DummyMeasurement(
+            self._rng,
+            (n_hist, n_bins),
+            mean=5.0,
+            bin_width_ps=bin_width_ps,
+        )
 
     def write_into_file(self, filename, channels):
         return _DummyFileWriter()
