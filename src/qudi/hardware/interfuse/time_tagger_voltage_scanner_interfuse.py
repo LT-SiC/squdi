@@ -69,6 +69,7 @@ from qudi.core.connector import Connector
 from qudi.interface.scanning_probe_interface import (ScanningProbeInterface, ScanConstraints, ScannerAxis,
                                                      ScannerChannel, ScanData, CoordinateTransformMixin)
 from PySide6 import QtCore
+from PySide6.QtTest import QTest
 
 
 DEFAULT_UNITS = {'x': 'm', 'y': 'm', 'z': 'm', 'a': 'V'}
@@ -322,6 +323,7 @@ class _TimeTaggerScanningProbeInterfuseBase(ScanningProbeInterface):
         """One CountBetweenMarkers per detector. They count between successive pixel clock edges."""
         return {name: self._tagger.count_between_markers(click_channel=channel,
                                                          begin_channel=self._begin_channel,
+                                                         end_channel=None,#TT.CHANNEL_UNUSED,
                                                          n_values=n_values)
                 for name, channel in self._click_channels.items()}
 

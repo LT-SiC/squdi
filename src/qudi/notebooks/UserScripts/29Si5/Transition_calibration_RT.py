@@ -90,10 +90,10 @@ def settings(pdc={}):
     nuclear.parameters = OrderedDict( 
         (
             ('sweeps', range(10)),
-            ('t_read',[2.048]),
-            ('dur',[1.024]),
-            ('amp',[1.0,0.8,0.6,0.4]),
-            ('freq', np.arange(1,170,0.2)),
+            ('t_read',[0.256]),
+            ('dur',[1.024, 1.024*1.7]),
+            ('amp',[1.0]),
+            ('freq', np.arange(1,150,0.15)),
         )
     )
     nuclear.number_of_simultaneous_measurements = 10 # len(nuclear.parameters['mw_freq']//4)
