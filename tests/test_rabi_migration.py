@@ -45,6 +45,16 @@ class _Log:
 
 
 class RabiMigrationTests(unittest.TestCase):
+    def test_data_logic_has_activation_lifecycle(self):
+        fake = SimpleNamespace(last_saved_files_paths={"stale": "path"})
+
+        RabiDataLogic.on_activate(fake)
+        self.assertEqual(fake.last_saved_files_paths, {})
+
+        fake.last_saved_files_paths = {"stale": "path"}
+        RabiDataLogic.on_deactivate(fake)
+        self.assertEqual(fake.last_saved_files_paths, {})
+
     def test_data_logic_saves_three_datasets_and_thumbnail(self):
         snapshot = {
             "tag": "test",

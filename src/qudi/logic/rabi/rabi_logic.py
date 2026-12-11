@@ -63,7 +63,7 @@ class RabiLogic(LogicBase, rabi_default):
         self.Timer = RepeatedTimer(1, self.clock)
         self.CheckReady_Beacon = RepeatedTimer(1, self.get_data)
         self.measurement_running=False
-        self.counter=self._time_tagger.counter()
+        #self.counter=self._time_tagger.counter()
         self.time_differences = self._time_tagger.time_differences()
         self.number_of_points_per_line = np.asarray(
             self.time_differences.getData()

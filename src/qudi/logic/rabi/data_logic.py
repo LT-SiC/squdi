@@ -27,6 +27,14 @@ class RabiDataLogic(LogicBase):
         self._thread_lock = RecursiveMutex()
         self.last_saved_files_paths = {}
 
+    def on_activate(self):
+        """Initialize the data module."""
+        self.last_saved_files_paths = {}
+
+    def on_deactivate(self):
+        """Release data-module state."""
+        self.last_saved_files_paths = {}
+
     def save_rabi_data(
         self,
         tag="",
