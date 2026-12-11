@@ -45,7 +45,7 @@ class RabiLogic(LogicBase, rabi_default):
     # time_tagger.setTriggerLevel(7, 1)
 
     #create the signals:
-    sigRabiPlotsUpdated = QtCore.Signal()
+    sigRabiPlotsUpdated = QtCore.Signal(object)
     SigClock= QtCore.Signal()
     SigCheckReady_Beacon = QtCore.Signal()
     sigFitPerformed = QtCore.Signal(float)
@@ -104,7 +104,17 @@ class RabiLogic(LogicBase, rabi_default):
             self.data=np.sum(self.scanmatrix[:,mask],axis=1) #sum up the readout-histogram after a single Tau
             self.data_detect=np.sum(self.scanmatrix,axis=0) #sum up the histograms to see the emission decay
             self.measured_times=indexes/1e12 #binwidth in seconds
-            self.sigRabiPlotsUpdated.emit()
+            self.sigRabiPlotsUpdated.emit(self.get_plot_snapshot())
+
+    def get_plot_snapshot(self):
+        """Return a copy of the arrays needed by the GUI."""
+        return {
+            "tau_ns": np.asarray(self.tau_duration, dtype=float).copy() * 1e-9,
+            "counts": np.asarray(self.data, dtype=float).copy(),
+            "matrix": np.asarray(self.scanmatrix, dtype=float).copy(),
+            "detection_time_s": np.asarray(self.measured_times, dtype=float).copy(),
+            "detection_counts": np.asarray(self.data_detect, dtype=float).copy(),
+        }
 
     def get_save_snapshot(self):
         """Return an immutable copy of the current Rabi measurement."""

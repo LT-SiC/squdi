@@ -160,6 +160,59 @@ class RabiMigrationTests(unittest.TestCase):
             snapshot["matrix"], [[1.0, 2.0], [3.0, 4.0]]
         )
 
+    def test_plot_snapshot_copies_mutable_arrays(self):
+        fake = SimpleNamespace(
+            tau_duration=np.array([0.0, 10.0]),
+            data=np.array([1.0, 2.0]),
+            scanmatrix=np.array([[1.0, 2.0], [3.0, 4.0]]),
+            measured_times=np.array([0.0, 1.0]),
+            data_detect=np.array([5.0, 6.0]),
+        )
+
+        snapshot = RabiLogic.get_plot_snapshot(fake)
+        fake.data[:] = 99
+        fake.scanmatrix[:] = 99
+
+        np.testing.assert_array_equal(snapshot["counts"], [1.0, 2.0])
+        np.testing.assert_array_equal(
+            snapshot["matrix"], [[1.0, 2.0], [3.0, 4.0]]
+        )
+
+    def test_plot_signal_payload_is_accepted_by_gui(self):
+        snapshot = {
+            "tau_ns": np.array([0.0, 1e-9]),
+            "counts": np.array([1.0, 2.0]),
+            "matrix": np.array([[1.0, 2.0], [3.0, 4.0]]),
+            "detection_time_s": np.array([0.0, 1e-9]),
+            "detection_counts": np.array([5.0, 6.0]),
+        }
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        window = RabiWindow()
+        fake = SimpleNamespace(
+            _mw=window,
+            _rabi_logic=SimpleNamespace(
+                measurement_running=True,
+                update_after_stop=False,
+                rabi_PerformFit=False,
+            ),
+            rabi_data_image=__import__("pyqtgraph").PlotDataItem(),
+            rabi_data_image_fit=__import__("pyqtgraph").PlotDataItem(),
+            rabi_detect_image=__import__("pyqtgraph").PlotDataItem(),
+            rabi_matrix_image=__import__("pyqtgraph").ImageItem(),
+            scan_cb=__import__("pyqtgraph").ColorBarItem(),
+            cb_min=0.0,
+            cb_max=4.0,
+        )
+        window.rabi_data_PlotWidget.addItem(fake.rabi_data_image)
+        window.rabi_data_PlotWidget.addItem(fake.rabi_data_image_fit)
+        window.rabi_detect_PlotWidget.addItem(fake.rabi_detect_image)
+        window.rabi_matrix_PlotWidget.addItem(fake.rabi_matrix_image)
+
+        RabiGUI.update_plots(fake, snapshot)
+
+        self.assertFalse(fake._rabi_logic.update_after_stop)
+        window.close()
+
     def test_do_fit_returns_current_lmfit_result(self):
         x_data = np.linspace(0, 4, 81)
         y_data = 2 * np.sin(2 * np.pi * 0.5 * x_data + 0.25) + 3

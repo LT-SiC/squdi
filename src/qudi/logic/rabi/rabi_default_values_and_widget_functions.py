@@ -365,7 +365,7 @@ class rabi_default_values_and_widget_functions:
                 #print('done something with rabi_PerformFit_CheckBox')
                 self.rabi_PerformFit=on==2
                 self.update_after_stop=True #sorry magnificient programmer going throug this,      
-                self.sigRabiPlotsUpdated.emit()
+                self.sigRabiPlotsUpdated.emit(self.get_plot_snapshot())
 
         def rabi_NumberOfPeaks_LineEdit_textEdited(self,text):
                 #print('done something with rabi_NumberOfPeaks_LineEdit. Text=',text)

@@ -230,38 +230,55 @@ class RabiGUI(GuiBase, rabi_default_functions):
             self._mw.plotDockWidget,
         )
 
-    def update_colorbar(self):
+    def update_colorbar(self, source=None):
+        snapshot = source if isinstance(source, dict) else None
         if self._mw.rabi_cb_centiles_RadioButton.isChecked():
             low_centile = self._mw.rabi_cb_low_percentile_DoubleSpinBox.value()
             high_centile = self._mw.rabi_cb_high_percentile_DoubleSpinBox.value()
 
-            self.cb_min = np.percentile(self._rabi_logic.scanmatrix, low_centile)
-            self.cb_max = np.percentile(self._rabi_logic.scanmatrix, high_centile)
+            matrix = (
+                np.asarray(snapshot["matrix"], dtype=float)
+                if snapshot is not None
+                else np.asarray(self._rabi_logic.scanmatrix, dtype=float)
+            )
+            if matrix.size == 0 or not np.isfinite(matrix).any():
+                return
+            finite_matrix = matrix[np.isfinite(matrix)]
+            self.cb_min = float(np.percentile(finite_matrix, low_centile))
+            self.cb_max = float(np.percentile(finite_matrix, high_centile))
         else:
             self.cb_min = self._mw.rabi_cb_min_DoubleSpinBox.value()
             self.cb_max = self._mw.rabi_cb_max_DoubleSpinBox.value()
 
         self.scan_cb.setLevels(low=self.cb_min, high=self.cb_max)
         self._mw.rabi_cb_PlotWidget.update()
+        matrix = (
+            snapshot["matrix"]
+            if snapshot is not None
+            else np.asarray(self._rabi_logic.scanmatrix, dtype=float)
+        )
         self.rabi_matrix_image.setImage(
-                image=self._rabi_logic.scanmatrix,
-                axisOrder='row-major',
-                levels=(self.cb_min, self.cb_max)
-            )
+            image=matrix,
+            axisOrder="row-major",
+            levels=(self.cb_min, self.cb_max),
+        )
 
-
-
-    def update_plots(self):
+    def update_plots(self, snapshot):
         if self._rabi_logic.measurement_running or self._rabi_logic.update_after_stop:
-            #print(rabi_data_x, rabi_data_y, rabi_matrix)
-            rabi_data_x=np.array(self._rabi_logic.tau_duration*1e-9, dtype=float)
-            rabi_data_y=np.array(self._rabi_logic.data, dtype=float)
-            rabi_matrix=np.array(self._rabi_logic.scanmatrix, dtype=float)
-            rabi_detect_x=np.array(self._rabi_logic.measured_times, dtype=float)
-            rabi_detect_y=np.array(self._rabi_logic.data_detect, dtype=float)
-            self.rabi_data_image.setData(rabi_data_x[:len(rabi_data_y)], rabi_data_y)# UNFUG
-            #self.rabi_data_image.setData(rabi_data_x, rabi_data_y)
+            rabi_data_x = snapshot["tau_ns"]
+            rabi_data_y = snapshot["counts"]
+            rabi_matrix = snapshot["matrix"]
+            rabi_detect_x = snapshot["detection_time_s"]
+            rabi_detect_y = snapshot["detection_counts"]
+            if (
+                rabi_matrix.ndim != 2
+                or rabi_matrix.size == 0
+                or rabi_data_x.size != rabi_data_y.size
+                or rabi_detect_x.size != rabi_detect_y.size
+            ):
+                return
 
+            self.rabi_data_image.setData(rabi_data_x, rabi_data_y)
             self.rabi_detect_image.setData(rabi_detect_x, rabi_detect_y)
             self._mw.rabi_data_PlotWidget.removeItem(self.rabi_data_image_fit)
             self._rabi_logic.update_after_stop=False
@@ -272,21 +289,20 @@ class RabiGUI(GuiBase, rabi_default_functions):
                 self._mw.rabi_data_PlotWidget.addItem(self.rabi_data_image_fit)
                 self.rabi_data_image_fit.setData(np.array(self._rabi_logic.interpolated_x_data/1e9, dtype=float),np.array(self._rabi_logic.fit_data, dtype=float))
 
-            self.rabi_matrix_image.setRect(
-                QtCore.QRectF(
-                    rabi_detect_x[0],
-                    rabi_data_x[0],
-                    rabi_detect_x[-1]-rabi_detect_x[0],
-                    rabi_data_x[-1]-rabi_data_x[0]
+            if rabi_detect_x.size > 1 and rabi_data_x.size > 1:
+                self.rabi_matrix_image.setRect(
+                    QtCore.QRectF(
+                        float(rabi_detect_x[0]),
+                        float(rabi_data_x[0]),
+                        float(rabi_detect_x[-1] - rabi_detect_x[0]),
+                        float(rabi_data_x[-1] - rabi_data_x[0]),
                     )
-            )
-
+                )
             self.rabi_matrix_image.setImage(
                 image=rabi_matrix,
                 axisOrder='row-major',
                 levels=(self.cb_min, self.cb_max)
             )
-            self.update_colorbar() # update the colorbar
 
     def save_rabi_data(self):
         """Save the current Rabi measurement through the data logic."""
