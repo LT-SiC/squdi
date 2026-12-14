@@ -59,6 +59,7 @@ class ScanningProbeLogic(LogicBase):
     _scan_ranges = StatusVar(name='scan_ranges', default=None)
     _scan_resolution = StatusVar(name='scan_resolution', default=None)
     _scan_frequency = StatusVar(name='scan_frequency', default=None)
+    _saved_scanner_target = StatusVar(name='scanner_target', default=None)
     _backwards_line_resolution = ConfigOption(name='_backwards_line_resolution', default=50)
     # config options
     _min_poll_interval = ConfigOption(name='min_poll_interval', default=None)
@@ -127,6 +128,30 @@ class ScanningProbeLogic(LogicBase):
         self.__scan_poll_timer.setSingleShot(True)
         self.__scan_poll_timer.timeout.connect(self.__scan_poll_loop, QtCore.Qt.QueuedConnection)
         self._scan_axes = OrderedDict(sorted(self._scanner().get_constraints().axes.items()))
+
+        if self._saved_scanner_target is not None:
+            target = self._saved_scanner_target
+            valid = isinstance(target, dict) and target.keys() == constr.axes.keys()
+            if valid:
+                valid = all(
+                    isinstance(value, (int, float))
+                    and np.isfinite(value)
+                    and constr.axes[ax].min_value <= value <= constr.axes[ax].max_value
+                    for ax, value in target.items()
+                )
+            if valid:
+                scanner = self._scanner()
+                requested = scanner.coordinate_transform(target.copy(), inverse=True)
+                restored = scanner.move_absolute(requested.copy(), blocking=True)
+                if not isinstance(restored, dict) or any(
+                    ax not in restored or not np.isclose(restored[ax], value, rtol=1e-9, atol=1e-12)
+                    for ax, value in requested.items()
+                ):
+                    self.log.error('Failed to restore scanner target position %s; got %s.',
+                                   target, restored)
+            else:
+                self.log.warning('Saved scanner target %s is incompatible with current axes or '
+                                 'position limits; not restoring it.', target)
         return
 
     def on_deactivate(self):
@@ -136,6 +161,9 @@ class ScanningProbeLogic(LogicBase):
         self.__scan_poll_timer.timeout.disconnect()
         if self.module_state() != 'idle':
             self._scanner().stop_scan()
+        scanner = self._scanner()
+        target = scanner.coordinate_transform(scanner.get_target().copy())
+        self._saved_scanner_target = {ax: float(value) for ax, value in target.items()}
         return
 
     @property

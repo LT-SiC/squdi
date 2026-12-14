@@ -18,6 +18,12 @@ hardware (here NI X-series):
 gui:
 - [scannergui](https://github.com/Ulm-IQO/qudi-iqo-modules/blob/main/src/qudi/gui/scanning/scannergui.py#L83)
 
+The scanning probe logic saves the scanner target when it is deactivated and moves back to it
+when the module is activated again, including when Qudi restarts. The position is stored in
+hardware coordinates, independently of tilt correction. A saved target is not restored if its
+axes or values no longer match the configured scanner limits. On a first run, there is no saved
+target and the scanner retains its initial position.
+
 # Example config
 
 These modules need to be configured and connected in your qudi config file.
