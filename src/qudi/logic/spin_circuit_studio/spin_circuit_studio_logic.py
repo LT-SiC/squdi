@@ -109,6 +109,7 @@ class SpinCircuitStudioLogic(LogicBase):
     def measurement_updated(self, save_dir) -> None:
         """Receive a measurement update from the queue logic and forward it to the studio."""
         print("save dir in studio_logic:",save_dir)
+        # TODO: plot in gui
         #self._identity_store.update_measurement()
         
     def on_deactivate(self) -> None:
@@ -152,6 +153,7 @@ class SpinCircuitStudioLogic(LogicBase):
             self._queue_logic.user_script_folder,
             "spin_circuit_studio",
         )
+        # TODO: file name including time stamp + used name + ....
         file_name = construct_full_mcas_file(
             circuit,
             "circuit_studio",
@@ -160,10 +162,10 @@ class SpinCircuitStudioLogic(LogicBase):
             electron_state=self._electron_state,
             electron_transition_index=self._electron_transition_index,
         )
-        full_path = os.path.join(destination, file_name + ".py")
-        print("USING HARDCODED DESTINATION:")
-        destination = r"C:/Users/ehess/OneDrive/Dokumente/Software/squdi/src/qudi/notebooks/UserScripts/29Si5"
-        file_name = "Transition_calibration"
+        #full_path = os.path.join(destination, file_name + ".py")
+        # print("USING HARDCODED DESTINATION:")
+        # destination = r"C:/Users/ehess/OneDrive/Dokumente/Software/squdi/src/qudi/notebooks/UserScripts/29Si5"
+        # file_name = "Transition_calibration"
         full_path = os.path.join(destination, file_name + ".py")
         self.log.info("Compiled Circuit Studio circuit to %s", full_path)
         #self._queue_logic.add_task(full_path)    
