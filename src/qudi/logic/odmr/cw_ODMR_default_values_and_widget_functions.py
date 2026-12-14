@@ -1,6 +1,5 @@
 import numpy as np
 import time
-from core.statusvariable import StatusVar
 
 class cw_ODMR_default_values_and_widget_functions:
         F=False
@@ -224,7 +223,7 @@ class cw_ODMR_default_values_and_widget_functions:
         def cw_PerformFit_CheckBox_StateChanged(self,on):
                 self.cw_PerformFit=on==2
                 self.cw_update_after_stop=True
-                self.holder.sigOdmrPlotsUpdated.emit()
+                self.holder.sigOdmrPlotsUpdated.emit(self.get_plot_snapshot())
 
         def cw_Stepsize_LineEdit_textEdited(self,text):
                 try:

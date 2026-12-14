@@ -157,7 +157,7 @@ class pulsed_ODMR_default_values_and_widget_functions:
                 #print('done something with pulsed_PerformFit_CheckBox')
                 self.pulsed_PerformFit=on==2
                 #self.pulsed_update_after_stop=self.pulsed_PerformFit
-                self.holder.sigOdmrPlotsUpdated.emit()
+                self.holder.sigOdmrPlotsUpdated.emit(self.get_plot_snapshot())
 
         def pulsed_MW1_Power_LineEdit_textEdited(self,text):
                 #print('done something with pulsed_MW1_Power_LineEdit. Text=',text)

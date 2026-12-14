@@ -1,41 +1,35 @@
 #ODMR-Logic for mcas-module from Javid which combines AWG and ps and uses AWG as master.
 
-import numpy as np
-import sys
-sys.path.append('C:\src\qudi\hardware\Keysight_AWG_M8190\pyarbtools_master') #quickfix to proceed, should be improved
-
-from core.module import Base
-from core.connector import Connector
-#from hardware.swabian_instruments.timetagger import TT as TimeTagger
-from logic.generic_logic import GenericLogic
-#import hardware.Keysight_AWG_M8190.pyarbtools_master.pyarbtools as pyarbtools
-
-from qtpy import QtCore
-from logic.odmrlogic.cw_ODMR_default_values_and_widget_functions import cw_ODMR_default_values_and_widget_functions as cw_default
-from logic.odmrlogic.pulsed_ODMR_default_values_and_widget_functions import pulsed_ODMR_default_values_and_widget_functions as pulsed_default
-
 import inspect
 import logging
-logger = logging.getLogger(__name__)
 import time
 import datetime
-from collections import OrderedDict
-import matplotlib.pyplot as plt
-from core.statusvariable import StatusVar
-import hardware.Keysight_AWG_M8190.elements as E
-import notebooks.UserScripts.helpers.snippets_awg as sna
-import lmfit
-from PyQt5 import QtTest
-#import pandas as pd
 
-class ODMRLogic_holder(GenericLogic):
-    #declare connectors
-    counter_device = Connector(interface='TimeTaggerInterface')# Savelogic just for testing purposes
-    savelogic = Connector(interface='SaveLogic')
-    mcas_holder = Connector(interface='McasDictHolderInterface')
-    fitlogic = Connector(interface='FitLogic')
-    #transition_tracker = Connector(interface="TransitionTracker")
-    PLE_logic= Connector("LaserScannerLogic")
+import matplotlib.pyplot as plt
+import numpy as np
+from PySide6 import QtCore, QtTest
+from lmfit.models import ConstantModel, GaussianModel, LorentzianModel
+
+from qudi.core.connector import Connector
+from qudi.core.module import LogicBase
+from qudi.logic.odmr.cw_ODMR_default_values_and_widget_functions import (
+    cw_ODMR_default_values_and_widget_functions as cw_default,
+)
+from qudi.logic.odmr.pulsed_ODMR_default_values_and_widget_functions import (
+    pulsed_ODMR_default_values_and_widget_functions as pulsed_default,
+)
+import qudi.logic.mcas.elements as E
+import notebooks.UserScripts.helpers.snippets_awg as sna
+from qudi.util.plot_style import plot_style
+
+logger = logging.getLogger(__name__)
+
+class ODMRLogic_holder(LogicBase):
+    counter_device = Connector(name="counter_device", interface="TT")
+    mcas_holder = Connector(name="mcas_holder", interface="McasDictHolderInterface")
+    PLE_logic = Connector(
+        name="ple_logic", interface="LaserScannerLogic", optional=True
+    )
 
     CHANNEL_APD0 = 0
     CHANNEL_APD1 = 1
@@ -57,10 +51,11 @@ class ODMRLogic_holder(GenericLogic):
     # time_tagger.setTriggerLevel(7, 1)
 
     #create the signals:
-    sigOdmrPlotsUpdated = QtCore.Signal()
-    SigClock= QtCore.Signal()
+    sigOdmrPlotsUpdated = QtCore.Signal(object)
+    sigSaveRequested = QtCore.Signal(str, str)
+    SigClock = QtCore.Signal()
     SigCheckReady_Beacon = QtCore.Signal()
-    sigFitPerformed =  QtCore.Signal(str, str)
+    sigFitPerformed = QtCore.Signal(str, str)
 
     SelectLorentzianFit:bool=False
     SelectGaussianFit:bool=True
@@ -70,51 +65,62 @@ class ODMRLogic_holder(GenericLogic):
         """
         Initialisation performed during activation of the module.
         """
-        # Get connectors
-        self._time_tagger=self.counter_device()
-        self._time_tagger.setup_TT()
-        self._save_logic = self.savelogic()
-        self._awg = self.mcas_holder()#mcas_dict()
-        self._fit_logic = self.fitlogic()
-        #self._transition_tracker=self.transition_tracker()
-        self._PLE_logic=self.PLE_logic()
-        
+        self._time_tagger = self.counter_device()
+        self._awg = self.mcas_holder()
+        self._PLE_logic = self.PLE_logic()
         self.stop_awg = self._awg.mcas_dict.stop_awgs
         self.pulsedODMRLogic = pulsedODMRLogic(self)
         self.ODMRLogic = ODMRLogic(self)
-        self.Timer = RepeatedTimer(1, self.clock) # this clock is not very precise, maybe the solution proposed on https://stackoverflow.com/questions/474528/what-is-the-best-way-to-repeatedly-execute-a-function-every-x-seconds can be helpful.
-        #self.SigCheckReady_Beacon.connect(self.print_counter)
+        self.SigCheckReady_Beacon.connect(
+            self._readout, QtCore.Qt.ConnectionType.QueuedConnection
+        )
+        self.Timer = RepeatedTimer(1, self.clock)
         self.CheckReady_Beacon = RepeatedTimer(1, self.CheckReady)
-        #self.CheckReady_Beacon.start()
 
-        self.Contrast_Fit: str = ''
-        self.Frequencies_Fit: str = ''
-        self.Linewidths_Fit: str = ''
-        self.NumberOfPeaks: int=1
-
+        self.Contrast_Fit: str = ""
+        self.Frequencies_Fit: str = ""
+        self.Linewidths_Fit: str = ""
+        self.NumberOfPeaks: int = 1
         self.update_TT: bool = False
-
-        self.x_fit = np.arange(20)
-        self.y_fit = np.arange(20)
-
-        return 
+        self.x_fit = np.array([], dtype=float)
+        self.y_fit = np.array([], dtype=float)
+        return
 
 
     def on_deactivate(self):
         """
         Deinitialisation performed during deactivation of the module.
         """
-        self.Timer.stop()
-        self.CheckReady_Beacon.stop()
-        self.stop_awg()
-        try: #checkready_beacon may not be launched
-            self.checkready.stop()
-        except:
-            pass
-        
-        del self.ODMRLogic
-        del self.pulsedODMRLogic
-        return 
+        for timer_name in ("Timer", "CheckReady_Beacon"):
+            timer = getattr(self, timer_name, None)
+            if timer is not None:
+                timer.stop()
+        refocus_timer = getattr(
+            getattr(self, "pulsedODMRLogic", None), "_refocus_timer", None
+        )
+        if refocus_timer is not None:
+            refocus_timer.stop()
+        stop_awg = getattr(self, "stop_awg", None)
+        if stop_awg is not None:
+            stop_awg()
+        for logic, measurement_name in (
+            (getattr(self, "ODMRLogic", None), "time_differences_cw"),
+            (getattr(self, "pulsedODMRLogic", None), "time_differences"),
+        ):
+            measurement = getattr(logic, measurement_name, None)
+            if measurement is not None:
+                measurement.stop()
+        self.SigCheckReady_Beacon.disconnect(self._readout)
+        return
+
+    def _readout(self):
+        if self.ODMRLogic.measurement_running or self.ODMRLogic.syncing:
+            self.ODMRLogic.data_readout()
+        elif (
+            self.pulsedODMRLogic.measurement_running
+            or self.pulsedODMRLogic.syncing
+        ):
+            self.pulsedODMRLogic.data_readout()
     
     def clock(self):
         self.SigClock.emit()
@@ -122,195 +128,23 @@ class ODMRLogic_holder(GenericLogic):
     def CheckReady(self):
         self.SigCheckReady_Beacon.emit()
 
-    def setup_time_tagger(self,**kwargs):
-        self._time_tagger._time_diff.update(**kwargs)
-        return self._time_tagger.time_differences()
+    def setup_time_tagger(self, **kwargs):
+        return self._time_tagger.time_differences(**kwargs)
 
-    def save_cw_odmr_data(self, tag=None, colorscale_range=None, percentile_range=None):
-        """ Saves the current ODMR data to a file."""
+    def save_cw_odmr_data(self, tag=None, **_kwargs):
+        self.sigSaveRequested.emit("cw", str(tag or ""))
 
-        if tag is None:
-            tag = ''
+    def save_pulsed_odmr_data(self, tag=None, **_kwargs):
+        self.sigSaveRequested.emit("pulsed", str(tag or ""))
 
-        filepath = self._save_logic.get_path_for_module(module_name='ODMR')
-        timestamp = datetime.datetime.now()
-        
-
-        if len(tag) > 0:
-            filelabel_raw = '{0}_cw_ODMR_raw'.format(tag)
-            filelabel_matrix = '{0}_cw_ODMR_matrix'.format(tag)
+    def get_save_snapshot(self, mode):
+        if mode == "cw":
+            logic = self.ODMRLogic
+        elif mode == "pulsed":
+            logic = self.pulsedODMRLogic
         else:
-            filelabel_raw = '_cw_ODMR_raw'
-            filelabel_matrix = '_cw_ODMR_matrix'
-        
-        # prepare the data in a dict or in an OrderedDict:
-        data_raw = OrderedDict()
-        data_matrix = OrderedDict()
-        data_raw['count data (counts)'] = self.ODMRLogic.data
-        data_raw['Frequency (MHz)'] = self.ODMRLogic.mw1_freq
-        data_matrix['Frequency (MHz) + Scanline'] = self.ODMRLogic.scanmatrix
-        
-        parameters = OrderedDict()
-        parameters['runtime (s)'] = self.ODMRLogic.current_runtime
-        parameters['Enable Microwave1 (bool)'] = self.ODMRLogic.cw_MW1
-        parameters['Enable Microwave2 (bool)'] = self.ODMRLogic.cw_MW2
-        parameters['Enable Microwave3 (bool)'] = self.ODMRLogic.cw_MW3
-        parameters['Microwave1 CW Power (dBm)'] = self.ODMRLogic.cw_MW1_Power
-        parameters['Microwave2 CW Power (dBm)'] = self.ODMRLogic.cw_MW2_Power
-        parameters['Microwave3 CW Power (dBm)'] = self.ODMRLogic.cw_MW3_Power
-        parameters['Microwave1 Start (MHz)'] = self.ODMRLogic.cw_StartFreq
-        parameters['Microwave1 Stop (MHz)'] = self.ODMRLogic.cw_StopFreq
-        parameters['Microwave1 Stepsize (MHz)'] = self.ODMRLogic.cw_Stepsize
-        parameters['Microwave2 CW Power (dBm)'] = self.ODMRLogic.cw_MW2_Freq
-        parameters['Microwave3 CW Power (dBm)'] = self.ODMRLogic.cw_MW3_Freq
-        parameters['A1 (bool)'] = self.ODMRLogic.cw_A1
-        parameters['A2 (bool)'] = self.ODMRLogic.cw_A2
-        parameters['Pulsed Repump (bool)'] = self.ODMRLogic.cw_PulsedRepump
-        parameters['Pulsed Duration (µs)'] = self.ODMRLogic.cw_RepumpDuration
-        parameters['Pulsed Decay (µs)'] = self.ODMRLogic.cw_RepumpDecay
-        parameters['CW Repump (bool)'] = self.ODMRLogic.cw_CWRepump
-        parameters['Green (bool)'] = self.ODMRLogic.enable_green
-        parameters['Seconds per Point (s)'] = self.ODMRLogic.cw_SecondsPerPoint
-        parameters['Contrast'] = self.Contrast_Fit
-        parameters['Frequencies (MHz)'] = self.Frequencies_Fit
-        parameters['Linewidths (kHz)'] = self.Linewidths_Fit
-
-        fig = self.draw_cw_figure(
-            data_raw['count data (counts)'],
-            data_raw['Frequency (MHz)'],
-            data_matrix['Frequency (MHz) + Scanline'],
-            self.ODMRLogic.x_fit,
-            self.ODMRLogic.y_fit,
-            cbar_range=colorscale_range,
-            percentile_range=percentile_range)
-
-        self._save_logic.save_data(
-            data_matrix,
-            filepath=filepath,
-            parameters=parameters,
-            filelabel=filelabel_matrix,
-            fmt='%.6e',
-            delimiter='\t',
-            timestamp=timestamp
-        )
-        
-        self._save_logic.save_data(
-            data_raw,
-            filepath=filepath,
-            parameters=parameters,
-            filelabel=filelabel_raw,
-            fmt='%.6e',
-            delimiter='\t',
-            timestamp=timestamp,
-            plotfig=fig
-        )
-        self.log.info('ODMR data saved to:\n{0}'.format(filepath))
-        return 0
-
-    def save_pulsed_odmr_data(self, tag=None, colorscale_range=None, percentile_range=None):
-        """ Saves the current ODMR data to a file."""
-        timestamp = datetime.datetime.now()
-        filepath = self._save_logic.get_path_for_module(module_name='ODMR')
-
-        if tag is None:
-            tag = ''
-
-        if len(tag) > 0:
-            filelabel_raw = '{0}_pulsed_ODMR_raw'.format(tag)
-            filelabel_detection = '{0}_pulsed_ODMR_detection'.format(tag)
-            filelabel_matrix = '{0}_pulsed_ODMR_matrix'.format(tag)
-        else:
-            filelabel_raw = '_pulsed_ODMR_raw'
-            filelabel_detection = '_pulsed_ODMR_detection'
-            filelabel_matrix = '_pulsed_ODMR_matrix'
-            
-        data_raw = OrderedDict()
-        data_detection = OrderedDict()
-        data_matrix = OrderedDict()
-        data_raw['count data (counts)'] = self.pulsedODMRLogic.data
-        data_raw['Frequency (MHz)'] = self.pulsedODMRLogic.mw1_freq
-        data_detection['Detection Time (ns)'] = self.pulsedODMRLogic.indexes/1e3 #save data in [ns]
-        data_detection['Detection Counts (counts)'] = self.pulsedODMRLogic.data_detect
-        data_matrix['Frequency (MHz) + Scanline'] = self.pulsedODMRLogic.scanmatrix #full_
-
-        parameters = OrderedDict()
-        parameters['runtime (s)'] = self.pulsedODMRLogic.current_runtime
-        parameters['Enable Microwave1 (bool)'] = self.pulsedODMRLogic.pulsed_MW1
-        parameters['Enable Microwave2 (bool)'] = self.pulsedODMRLogic.pulsed_MW2
-        parameters['Enable Microwave3 (bool)'] = self.pulsedODMRLogic.pulsed_MW3
-        parameters['Microwave1 CW Power (dBm)'] = self.pulsedODMRLogic.pulsed_MW1_Power
-        parameters['Microwave2 CW Power (dBm)'] = self.pulsedODMRLogic.pulsed_MW2_Power
-        parameters['Microwave3 CW Power (dBm)'] = self.pulsedODMRLogic.pulsed_MW3_Power
-        parameters['Microwave1 Start (MHz)'] = self.pulsedODMRLogic.pulsed_StartFreq
-        parameters['Microwave1 Stop (MHz)'] = self.pulsedODMRLogic.pulsed_StopFreq
-        parameters['Microwave1 Stepsize (MHz)'] = self.pulsedODMRLogic.pulsed_Stepsize
-        parameters['Microwave2 CW Power (dBm)'] = self.pulsedODMRLogic.pulsed_MW2_Freq
-        parameters['Microwave3 CW Power (dBm)'] = self.pulsedODMRLogic.pulsed_MW3_Freq
-        parameters['Pi Pulse Duration (ns)'] = self.pulsedODMRLogic.pulsed_piPulseDuration
-        parameters['Pi Pulse Decay (ns)'] = self.pulsedODMRLogic.pulsed_PiDecay
-        parameters['A1 (bool)'] = self.pulsedODMRLogic.pulsed_A1
-        parameters['A2 (bool)'] = self.pulsedODMRLogic.pulsed_A2
-        parameters['Pulsed Repump (bool)'] = self.pulsedODMRLogic.pulsed_PulsedRepump
-        parameters['Pulsed Duration (µs)'] = self.pulsedODMRLogic.pulsed_RepumpDuration
-        parameters['Pulsed Decay (µs)'] = self.pulsedODMRLogic.pulsed_RepumpDecay
-        parameters['CW Repump (bool)'] = self.pulsedODMRLogic.pulsed_CWRepump
-        parameters['Init Time (µs)'] = self.pulsedODMRLogic.pulsed_InitTime
-        parameters['Init Decay (µs)'] = self.pulsedODMRLogic.pulsed_DecayInit
-        parameters['Readout Time (µs)'] = self.pulsedODMRLogic.pulsed_ReadoutTime
-        parameters['Readout Decay (µs)'] = self.pulsedODMRLogic.pulsed_ReadoutDecay
-        parameters['Readout via A1 (bool)'] = self.pulsedODMRLogic.pulsed_A1Readout
-        parameters['Readout via A2 (bool)'] = self.pulsedODMRLogic.pulsed_A2Readout
-        parameters['AOM Delay (ns)'] = self.pulsedODMRLogic.pulsed_AOMDelay
-        parameters['Binning (s)'] = self.pulsedODMRLogic.pulsed_Binning
-        parameters['Contrast'] = self.Contrast_Fit
-        parameters['Frequencies (MHz)'] = self.Frequencies_Fit
-        parameters['Linewidths (kHz)'] = self.Linewidths_Fit
-        
-        fig = self.draw_pulsed_figure(
-            data_raw['Frequency (MHz)'],
-            data_raw['count data (counts)'],
-            data_matrix['Frequency (MHz) + Scanline'],
-            data_detection['Detection Time (ns)'],
-            data_detection['Detection Counts (counts)'],
-            self.pulsedODMRLogic.x_fit,
-            self.pulsedODMRLogic.y_fit,
-            cbar_range=colorscale_range,
-            percentile_range=percentile_range
-        )
-
-        self._save_logic.save_data(
-            data_matrix,
-            filepath=filepath,
-            parameters=parameters,
-            filelabel=filelabel_matrix,
-            fmt='%.6e',
-            delimiter='\t',
-            timestamp=timestamp
-        )
-        
-        self._save_logic.save_data(
-            data_detection,
-            filepath=filepath,
-            parameters=parameters,
-            filelabel=filelabel_detection,
-            fmt='%.6e',
-            delimiter='\t',
-            timestamp=timestamp
-        )
-        
-        self._save_logic.save_data(
-            data_raw,
-            filepath=filepath,
-            parameters=parameters,
-            filelabel=filelabel_raw,
-            fmt='%.6e',
-            delimiter='\t',
-            timestamp=timestamp,
-            plotfig=fig
-        )
-
-        self.log.info('ODMR data saved to:\n{0}'.format(filepath))
-        return
+            raise ValueError(f'Unknown ODMR mode "{mode}".')
+        return logic.get_save_snapshot()
 
     def draw_cw_figure(self, count_data, freq_data, matrix_data, fit_freq_vals, fit_count_vals,cbar_range=None, percentile_range=None):
         """ Draw the summary figure to save with the data.
@@ -362,7 +196,7 @@ class ODMRLogic_holder(GenericLogic):
         cbar_prefix = prefix[prefix_index]
 
         # Use qudi style
-        plt.style.use(self._save_logic.mpl_qd_style)
+        plt.style.use(plot_style)
 
         # Create figure
         self.fig, (self.ax_mean, ax_matrix) = plt.subplots(nrows=2, ncols=1)
@@ -483,7 +317,7 @@ class ODMRLogic_holder(GenericLogic):
         cbar_prefix = prefix[prefix_index]
 
         # Use qudi style
-        plt.style.use(self._save_logic.mpl_qd_style)
+        plt.style.use(plot_style)
 
         # Create figure
         fig, (ax_mean, ax_matrix, ax_detection) = plt.subplots(nrows=3, ncols=1)
@@ -557,180 +391,164 @@ class ODMRLogic_holder(GenericLogic):
         return fig
 
 
-##############################################################
-# Stuff for Fitting
-#         
-    def do_fit(self,x_data, y_data):
-        self.interplolated_x_data=np.linspace(x_data.min(),x_data.max(),len(x_data)*5)
-
+    def do_fit(self, x_data, y_data):
+        x_data = np.asarray(x_data, dtype=float)
+        y_data = np.asarray(y_data, dtype=float)
+        if x_data.size < 4 or y_data.size != x_data.size:
+            raise ValueError("ODMR fitting requires at least four matching data points.")
+        if np.ptp(x_data) <= 0:
+            raise ValueError("ODMR fitting requires a non-zero frequency range.")
         if self.pulsedODMRLogic.measurement_running and self.NumberOfPeaks > 2:
-            error_text=f"Too many peaks to fit. Wait until measurement has finished to fit more than two peaks."
-            logger.error(error_text)
             self.NumberOfPeaks = 2
-            raise Warning(error_text)
-        if self.SelectGaussianFit:
-            self.fit_func=self._fit_logic.make_n_gauss_function_with_offset(self.NumberOfPeaks)
-        elif self.SelectLorentzianFit:
-            self.fit_func=self._fit_logic.make_n_lorentz_function_with_offset(self.NumberOfPeaks)
-        # x_data=x_data.astype(np.float)
-        # y_data=y_data.astype(np.float)
-        # if self.NumberOfPeaks==1:
-        #     model,params=self._fit_logic.make_gaussian_model()
+            raise ValueError(
+                "At most two peaks can be fitted during a pulsed ODMR measurement."
+            )
 
-        #     result = self._fit_logic.make_gaussian_fit(
-        #                         x_axis=x_data,
-        #                         data=y_data,
-        #                         units='Hz',
-        #                         estimator=self._fit_logic.estimate_gaussian_peak
-        #                         )
+        model_type = (
+            GaussianModel
+            if self.SelectGaussianFit
+            else LorentzianModel
+            if self.SelectLorentzianFit
+            else None
+        )
+        if model_type is None:
+            raise ValueError("Select a Gaussian or Lorentzian fit before fitting.")
 
-        # elif self.NumberOfPeaks==2:
-        #     model,params=self._fit_logic.make_gaussiandouble_model()
+        peak_count = max(int(self.NumberOfPeaks), 1)
+        model = ConstantModel(prefix="background_")
+        for index in range(peak_count):
+            model += model_type(prefix=f"peak{index}_")
+        params = model.make_params()
+        span = float(np.ptp(x_data))
+        sigma = span / max(peak_count * 6, 6)
+        centers = np.linspace(
+            float(x_data.min()) + span / (peak_count + 1),
+            float(x_data.max()) - span / (peak_count + 1),
+            peak_count,
+        )
+        contrast = float(np.min(y_data) - np.mean(y_data))
+        params["background_c"].set(value=float(np.mean(y_data)))
+        for index, center in enumerate(centers):
+            prefix = f"peak{index}_"
+            params[f"{prefix}center"].set(value=float(center))
+            params[f"{prefix}sigma"].set(value=sigma, min=np.finfo(float).eps)
+            area_scale = np.sqrt(2 * np.pi) if model_type is GaussianModel else np.pi
+            params[f"{prefix}amplitude"].set(value=contrast * sigma * area_scale)
 
-        #     result = self._fit_logic.make_gaussiandouble_fit(
-        #                         x_axis=x_data,
-        #                         data=y_data,
-        #                         units='Hz',
-        #                         estimator=self._fit_logic.estimate_gaussiandouble_peak
-        #                         )
-                                
-        # elif self.NumberOfPeaks==3:
-        #     model,params=self._fit_logic.make_gaussiantriple_model()
+        self.interplolated_x_data = np.linspace(
+            float(x_data.min()), float(x_data.max()), x_data.size * 5
+        )
+        self.fit_result = model.fit(y_data, params, x=x_data)
+        self.fit_data = np.asarray(
+            self.fit_result.eval(x=self.interplolated_x_data), dtype=float
+        )
 
-        #     result = self._fit_logic.make_gaussiantriple_fit(
-        #                         x_axis=x_data,
-        #                         data=y_data,
-        #                         units='Hz',
-        #                         estimator=self._fit_logic.estimate_gaussiantriple_peak
-        #                         )
-
-
-        #     logger.warning("function 3 gaussian peaks not implemeted")
-
-
-        # #print(x_data.min(),x_data.max(),len(x_data)*10)
-            
-            # self.fit_data = model.eval(x=self.interplolated_x_data, params=result.params)
-
-
-            #using own fitlogic
-            
-        self.fit_result=self.fit_func.fit(x_data,y_data)
-        self.fit_data=self.fit_func(self.interplolated_x_data,*self.fit_result["result"].x)
-        
-        self.Contrast_Fit: str=''
-        self.Frequencies_Fit: str=''
-        self.Linewidths_Fit: str=''
-
-        # for i in range(self.NumberOfPeaks):
-        #     try:
-        #         self.Contrast_Fit=self.Contrast_Fit+str(round(result.params[("g"+str(i)+"_")*(self.NumberOfPeaks!=1)+"amplitude"].value,2))+"; " # because 1 peak and 2 peak gaussian fit dont give the same result keywords, we add the 'gi_' part (missing in the 1 peak case) by multiplying the string by 1 if paeks!=1 and remove it if peaks=1.
-        #         self.Frequencies_Fit=self.Frequencies_Fit+str(round(result.params[("g"+str(i)+"_")*(self.NumberOfPeaks!=1)+"center"].value/1e6,2))+"; "
-        #         self.Linewidths_Fit=self.Linewidths_Fit+str(round(result.params[("g"+str(i)+"_")*(self.NumberOfPeaks!=1)+"fwhm"].value/1e3,2))+"; " #TODO convert linewidth from V to MHz
-        #     except Exception as e:
-        #         print("an error occured:\n", e)
-
-        for i in range(self.NumberOfPeaks):
-            try:
-                self.Contrast_Fit=self.Contrast_Fit+str(round(self.fit_result[("ampl_"+str(i))],2))+"; " # because 1 peak and 2 peak gaussian fit dont give the same self.fit_result keywords, we add the 'gi_' part (missing in the 1 peak case) by multiplying the string by 1 if paeks!=1 and remove it if peaks=1.
-                self.Frequencies_Fit=self.Frequencies_Fit+str(round(self.fit_result[("mu_"+str(i))],2))+"; "
-                self.Linewidths_Fit=self.Linewidths_Fit+str(round(self.fit_result[("gam_"+str(i))]*2*np.sqrt(2*np.log(2)),3))+"; " # convert sigma to linewidth
-            except Exception as e:
-                print("an error occured:\n", e)
+        contrasts = []
+        frequencies = []
+        linewidths = []
+        fwhm_factor = (
+            2 * np.sqrt(2 * np.log(2))
+            if model_type is GaussianModel
+            else 2.0
+        )
+        for index in range(peak_count):
+            prefix = f"peak{index}_"
+            contrasts.append(
+                str(round(self.fit_result.params[f"{prefix}amplitude"].value, 2))
+            )
+            frequencies.append(
+                str(round(self.fit_result.params[f"{prefix}center"].value, 2))
+            )
+            linewidths.append(
+                str(
+                    round(
+                        self.fit_result.params[f"{prefix}sigma"].value
+                        * fwhm_factor
+                        * 1000,
+                        3,
+                    )
+                )
+            )
+        self.Contrast_Fit = "; ".join(contrasts)
+        self.Frequencies_Fit = "; ".join(frequencies)
+        self.Linewidths_Fit = "; ".join(linewidths)
+        self.x_fit = self.interplolated_x_data.copy()
+        self.y_fit = self.fit_data.copy()
         if self.update_TT:
-            print("emit to TT")
-            self.sigFitPerformed.emit(self.Frequencies_Fit, self.pulsedODMRLogic.CallerTag)
-        return self.interplolated_x_data,self.fit_data,self.fit_result
+            self.sigFitPerformed.emit(
+                self.Frequencies_Fit, self.pulsedODMRLogic.CallerTag
+            )
+        return self.interplolated_x_data, self.fit_data, self.fit_result
   
 
-class ODMRLogic(cw_default):
-    
-    F=False
-    T=True
-    pulsed_Filename = StatusVar("pulsed_Filename", "filename")
-    pulsed_MW1 = StatusVar("pulsed_MW1", T)
-    pulsed_MW2 = StatusVar("pulsed_MW2", F)
-    pulsed_MW3 = StatusVar("pulsed_MW3", F)
-    pulsed_MW4 = StatusVar("pulsed_MW4", F)
-    pulsed_MW5 = StatusVar("pulsed_MW5", F)
-
-    pulsed_MW1_Power = StatusVar("pulsed_MW1_Power", -41)
-    pulsed_MW2_Power = StatusVar("pulsed_MW2_Power", -20)
-    pulsed_MW3_Power = StatusVar("pulsed_MW3_Power", -20)
-    pulsed_MW4_Power = StatusVar("pulsed_MW4_Power", -20)
-    pulsed_MW5_Power = StatusVar("pulsed_MW5_Power", -20)
-
-    pulsed_StartFreq = StatusVar("pulsed_StartFreq", 30)
-    pulsed_StopFreq = StatusVar("pulsed_StopFreq", 38)
-    pulsed_Stepsize = StatusVar("pulsed_Stepsize", 0.2)
-    pulsed_MW2_Freq = StatusVar("pulsed_MW2_Freq", 173)
-    pulsed_MW3_Freq = StatusVar("pulsed_MW3_Freq", 140)
-    pulsed_MW4_Freq = StatusVar("pulsed_MW4_Freq", 140)
-    pulsed_MW5_Freq = StatusVar("pulsed_MW5_Freq", 140)
-    pulsed_MW4_piPulseDuration = StatusVar("pulsed_MW4_piPulseDuration", 0)
-    pulsed_MW5_piPulseDuration = StatusVar("pulsed_MW5_piPulseDuration", 0)
-
-    pulsed_A1 = StatusVar("pulsed_A1", F)
-    pulsed_A2 = StatusVar("pulsed_A2", T)
-    pulsed_A1Readout = StatusVar("pulsed_A1Readout", F)
-    pulsed_A2Readout = StatusVar("pulsed_A2Readout", T)
-    pulsed_PulsedRepump = StatusVar("pulsed_PulsedRepump", T)
-    pulsed_RepumpDuration = StatusVar("pulsed_RepumpDuration", 5)
-    pulsed_RepumpDecay = StatusVar("pulsed_RepumpDecay", 3)
-    pulsed_CWRepump = StatusVar("pulsed_CWRepump", F)
-
-    pulsed_PiDecay = StatusVar("pulsed_PiDecay", 500)
-    pulsed_piPulseDuration = StatusVar("pulsed_piPulseDuration", 1088)
-
-    pulsed_Stoptime = StatusVar("pulsed_Stoptime", 0)
-    pulsed_PeriodicSaving = StatusVar("pulsed_PeriodicSaving", F)
-    pulsed_Interval = StatusVar("pulsed_Interval", 0)
-
-    pulsed_AOMDelay = StatusVar("pulsed_AOMDelay", 450)
-    pulsed_InitTime = StatusVar("pulsed_InitTime", 20)
-    pulsed_DecayInit = StatusVar("pulsed_DecayInit", 1)
-    pulsed_ReadoutTime = StatusVar("pulsed_ReadoutTime", 1.3)
-    pulsed_ReadoutDecay = StatusVar("pulsed_ReadoutDecay", 0.5)
-
-    pulsed_PerformFit = StatusVar("pulsed_PerformFit", F)
-
-    pulsed_SecondsPerPoint = StatusVar("pulsed_SecondsPerPoint", 0.02)
-
-    pulsed_Runtime = StatusVar("pulsed_Runtime", 0)
-    pulsed_Binning = StatusVar("pulsed_Binning", 10)
-
-    pulsed_odmr_cb_max = StatusVar("pulsed_odmr_cb_max", 100)
-    pulsed_odmr_cb_high_percentile = StatusVar("pulsed_odmr_cb_high_percentile", 100)
-    pulsed_odmr_cb_low_percentile = StatusVar("pulsed_odmr_cb_low_percentile", 0)
-    pulsed_odmr_cb_min = StatusVar("pulsed_odmr_cb_min", 0)
-
-    pulsed_NumberOfLines = StatusVar("pulsed_NumberOfLines", 20)
-    CallerTag = StatusVar("CallerTag", "")
-    pulsed_unit = StatusVar("pulsed_unit", False)
-
+class ODMRLogic(cw_default, pulsed_default):
     def __init__(self,holder):
         self.now = time.time()
         self.measurement_running=False
         self.holder=holder
         self.time_differences_cw = self.holder._time_tagger.time_differences()
-        self.number_of_points_per_line=self.holder._time_tagger._time_diff["n_histograms"]
+        initial_data = np.asarray(self.time_differences_cw.getData())
+        self.number_of_points_per_line = initial_data.shape[0]
         self.scanmatrix=np.zeros((self.cw_NumberOfLines,self.number_of_points_per_line))
         self.data=0
-        self.holder.SigCheckReady_Beacon.connect(self.data_readout,type=QtCore.Qt.QueuedConnection)
         self.ancient_data=np.array(self.time_differences_cw.getData(),dtype=object)
         self.syncing=False
         self.cw_odmr_refocus_running=False
 
         self.continuing=False
 
-        self.x_fit = np.arange(20)
-        self.y_fit = np.arange(20)
+        self.x_fit = np.array([], dtype=float)
+        self.y_fit = np.array([], dtype=float)
 
         self.starting_time=0
 
         # Counter that counts how often the histogram indef of the Time Differences measurement was reset to 0. It should correlate with the number of scanned lines 
         # and is reset at the beginning of a scan
         self.histogram_rollover = 0
+
+    def get_plot_snapshot(self):
+        return {
+            "mode": "cw",
+            "frequency_mhz": np.asarray(
+                getattr(self, "mw1_freq", []), dtype=float
+            ).copy(),
+            "counts": np.atleast_1d(np.asarray(self.data, dtype=float)).copy(),
+            "matrix": np.asarray(self.scanmatrix, dtype=float).copy(),
+            "fit_x": np.asarray(self.x_fit, dtype=float).copy(),
+            "fit_y": np.asarray(self.y_fit, dtype=float).copy(),
+            "measurement_running": self.measurement_running,
+            "update_after_stop": self.cw_update_after_stop,
+        }
+
+    def get_save_snapshot(self):
+        frequency = np.asarray(getattr(self, "mw1_freq", []), dtype=float)
+        counts = np.atleast_1d(np.asarray(self.data, dtype=float))
+        if frequency.size == 0 or counts.size != frequency.size:
+            return None
+        snapshot = self.get_plot_snapshot()
+        snapshot["tag"] = self.cw_Filename
+        snapshot["metadata"] = {
+            "Mode": "CW ODMR",
+            "Runtime (s)": float(getattr(self, "current_runtime", 0.0)),
+            "Microwave 1 enabled": self.cw_MW1,
+            "Microwave 2 enabled": self.cw_MW2,
+            "Microwave 3 enabled": self.cw_MW3,
+            "Microwave 1 power (dBm)": self.cw_MW1_Power,
+            "Microwave 2 power (dBm)": self.cw_MW2_Power,
+            "Microwave 3 power (dBm)": self.cw_MW3_Power,
+            "Start frequency (MHz)": self.cw_StartFreq,
+            "Stop frequency (MHz)": self.cw_StopFreq,
+            "Frequency step (MHz)": self.cw_Stepsize,
+            "Seconds per point (s)": self.cw_SecondsPerPoint,
+            "A1 enabled": self.cw_A1,
+            "A2 enabled": self.cw_A2,
+            "Pulsed repump enabled": self.cw_PulsedRepump,
+            "CW repump enabled": self.cw_CWRepump,
+            "Contrast fit": self.holder.Contrast_Fit,
+            "Fit frequencies (MHz)": self.holder.Frequencies_Fit,
+            "Fit linewidths (kHz)": self.holder.Linewidths_Fit,
+        }
+        return snapshot
 
     def data_readout(self):
         self.current_runtime = time.time()-self.starting_time
@@ -780,7 +598,7 @@ class ODMRLogic(cw_default):
             self.scanmatrix[1:]=self.scanmatrix[0:-1]
             self.scanmatrix[0]=data
             self.data=self.data+data
-            self.holder.sigOdmrPlotsUpdated.emit()
+            self.holder.sigOdmrPlotsUpdated.emit(self.get_plot_snapshot())
            
                 
             
@@ -961,6 +779,7 @@ class ODMRLogic(cw_default):
         self.holder._awg.mcas_dict['cwODMR'].run()        
         print("running sequence cwODMR")
 
+        self.holder.CheckReady_Beacon.stop()
         self.holder.CheckReady_Beacon = RepeatedTimer(0.1, self.holder.CheckReady)
                 
 
@@ -969,12 +788,12 @@ class pulsedODMRLogic(pulsed_default):
         self.measurement_running=False
         self.holder=holder
         self.time_differences = self.holder._time_tagger.time_differences()
-        self.number_of_points_per_line=self.holder._time_tagger._time_diff["n_histograms"]
+        initial_data = np.asarray(self.time_differences.getData())
+        self.number_of_points_per_line = initial_data.shape[0]
         self.scanmatrix=np.zeros((self.pulsed_NumberOfLines,self.number_of_points_per_line))
         self.full_scanmatrix=[]
         self.data=0
         self.data_detect=0
-        self.holder.SigCheckReady_Beacon.connect(self.data_readout, type=QtCore.Qt.QueuedConnection)
         self.ancient_data=np.array(self.time_differences.getData(),dtype=object)
         self.syncing=False
 
@@ -986,19 +805,76 @@ class pulsedODMRLogic(pulsed_default):
         self.pulsed_odmr_refocus_running=False
 
 
-        self.x_fit = np.arange(20)
-        self.y_fit = np.arange(20)
+        self.x_fit = np.array([], dtype=float)
+        self.y_fit = np.array([], dtype=float)
         self.starting_time=0
+        self.pulsed_update_after_stop = False
         self.refocusing=False
         self.do_refocus_ple=True
 
 
-        self.holder.CheckReady_Beacon = RepeatedTimer(60*6, self.refocus_ple)
+        self._refocus_timer = RepeatedTimer(60 * 6, self.refocus_ple)
+
+    def get_plot_snapshot(self):
+        return {
+            "mode": "pulsed",
+            "frequency_mhz": np.asarray(
+                getattr(self, "mw1_freq", []), dtype=float
+            ).copy(),
+            "counts": np.atleast_1d(np.asarray(self.data, dtype=float)).copy(),
+            "matrix": np.asarray(self.scanmatrix, dtype=float).copy(),
+            "detection_time_s": np.asarray(
+                getattr(self, "indexes", []), dtype=float
+            ).copy() / 1e12,
+            "detection_counts": np.atleast_1d(
+                np.asarray(self.data_detect, dtype=float)
+            ).copy(),
+            "fit_x": np.asarray(self.x_fit, dtype=float).copy(),
+            "fit_y": np.asarray(self.y_fit, dtype=float).copy(),
+            "measurement_running": self.measurement_running,
+            "update_after_stop":             getattr(self, "pulsed_update_after_stop", False),
+        }
+
+    def get_save_snapshot(self):
+        frequency = np.asarray(getattr(self, "mw1_freq", []), dtype=float)
+        counts = np.atleast_1d(np.asarray(self.data, dtype=float))
+        if frequency.size == 0 or counts.size != frequency.size:
+            return None
+        snapshot = self.get_plot_snapshot()
+        snapshot["tag"] = self.pulsed_Filename
+        snapshot["metadata"] = {
+            "Mode": "Pulsed ODMR",
+            "Runtime (s)": float(getattr(self, "current_runtime", 0.0)),
+            "Microwave 1 enabled": self.pulsed_MW1,
+            "Microwave 2 enabled": self.pulsed_MW2,
+            "Microwave 3 enabled": self.pulsed_MW3,
+            "Microwave 1 power": self.pulsed_MW1_Power,
+            "Microwave 2 power": self.pulsed_MW2_Power,
+            "Microwave 3 power": self.pulsed_MW3_Power,
+            "Start frequency (MHz)": self.pulsed_StartFreq,
+            "Stop frequency (MHz)": self.pulsed_StopFreq,
+            "Frequency step (MHz)": self.pulsed_Stepsize,
+            "Pi pulse duration (ns)": self.pulsed_piPulseDuration,
+            "Pi pulse decay (ns)": self.pulsed_PiDecay,
+            "Readout time (us)": self.pulsed_ReadoutTime,
+            "Readout decay (us)": self.pulsed_ReadoutDecay,
+            "A1 enabled": self.pulsed_A1,
+            "A2 enabled": self.pulsed_A2,
+            "A1 readout enabled": self.pulsed_A1Readout,
+            "A2 readout enabled": self.pulsed_A2Readout,
+            "Pulsed repump enabled": self.pulsed_PulsedRepump,
+            "CW repump enabled": self.pulsed_CWRepump,
+            "Binning (ns)": self.pulsed_Binning,
+            "Contrast fit": self.holder.Contrast_Fit,
+            "Fit frequencies (MHz)": self.holder.Frequencies_Fit,
+            "Fit linewidths (kHz)": self.holder.Linewidths_Fit,
+        }
+        return snapshot
 
     def fit_transitions(self,data):
         x=self.mw1_freq
-        g1 = lmfit.GaussianModel(prefix='g1_')
-        g2 = lmfit.GaussianModel(prefix='g2_')
+        g1 = GaussianModel(prefix='g1_')
+        g2 = GaussianModel(prefix='g2_')
 
         model = g1 + g2
 
@@ -1035,7 +911,7 @@ class pulsedODMRLogic(pulsed_default):
         self.current_runtime = time.time()-self.starting_time
         if (self.current_runtime>self.pulsed_Stoptime and self.pulsed_Stoptime!=0) and self.measurement_running:
             self.holder.update_TT = True
-            self.holder.sigOdmrPlotsUpdated.emit()
+            self.holder.sigOdmrPlotsUpdated.emit(self.get_plot_snapshot())
             self.pulsed_Stop_Button_Clicked(True)
             self.fit_transitions(self.ancient_data)
             if self.refocusing:
@@ -1075,7 +951,7 @@ class pulsedODMRLogic(pulsed_default):
             self.data_detect=self.data_detect+data_detect
             
         
-        self.holder.sigOdmrPlotsUpdated.emit()
+        self.holder.sigOdmrPlotsUpdated.emit(self.get_plot_snapshot())
             
        
     def power_to_amp(self, power_dBm, impedance=50):
@@ -1310,13 +1186,14 @@ class pulsedODMRLogic(pulsed_default):
     def refocus_ple(self):
         t=datetime.datetime.now()
         current_time = int(t.hour)+int(t.minute)/60
-        if self.measurement_running and self.do_refocus_ple:
+        ple_logic = self.holder._PLE_logic
+        if self.measurement_running and self.do_refocus_ple and ple_logic is not None:
             print("doing ple refocus")
             self.pulsed_Stop_Button_Clicked(True)
             if (current_time<2.5 or current_time>6):
-                self.holder._PLE_logic.start_scanning()
+                ple_logic.start_scanning()
                 print("scanning")
-                while not self.holder._PLE_logic.happy:
+                while not ple_logic.happy:
                     QtTest.QTest.qSleep(1000)
                 print("continue")
                 QtTest.QTest.qSleep(10000)
@@ -1353,5 +1230,9 @@ class RepeatedTimer(object):
             self.is_running = True
 
     def stop(self):
-        self._timer.cancel()
+        if self._timer is not None:
+            self._timer.cancel()
         self.is_running = False
+
+
+OdmrLogic = ODMRLogic_holder
