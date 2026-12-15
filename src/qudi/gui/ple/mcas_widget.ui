@@ -40,8 +40,41 @@
         </item>
         <item row="1" column="1">
          <widget class="QCheckBox" name="initChargeCheckBox">
+          <property name="toolTip">
+           <string>Placeholder only: initialization is not yet synchronized to scan lines.</string>
+          </property>
           <property name="text">
-           <string>Init. Charge</string>
+           <string>Init. Charge (not implemented)</string>
+          </property>
+         </widget>
+        </item>
+        <item row="2" column="0">
+         <widget class="QCheckBox" name="microwaveCheckBox">
+          <property name="text">
+           <string>Microwave</string>
+          </property>
+         </widget>
+        </item>
+        <item row="3" column="0">
+         <widget class="QLabel" name="repumpDurationLabel">
+          <property name="text">
+           <string>Init. duration</string>
+          </property>
+         </widget>
+        </item>
+        <item row="3" column="1">
+         <widget class="QDoubleSpinBox" name="repumpDurationSpinBox">
+          <property name="decimals">
+           <number>3</number>
+          </property>
+          <property name="maximum">
+           <double>1000000.000000000000000</double>
+          </property>
+          <property name="suffix">
+           <string> µs</string>
+          </property>
+          <property name="toolTip">
+           <string>Placeholder only: initialization is not yet synchronized to scan lines.</string>
           </property>
          </widget>
         </item>
@@ -66,12 +99,12 @@
         </attribute>
         <column>
          <property name="text">
-          <string>Frequency [Hz]</string>
+          <string>Frequency [MHz]</string>
          </property>
         </column>
         <column>
          <property name="text">
-          <string>Amplitude [dBm]</string>
+          <string>Amplitude</string>
          </property>
         </column>
        </widget>

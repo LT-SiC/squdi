@@ -62,7 +62,7 @@ class PLEScanGui(GuiBase):
     _microwave_logic = Connector(name="microwave", interface="OdmrLogic", optional=True)
     _repump_logic = Connector(name="repump", interface="RepumpInterfuseLogic", optional=True)
     _controller_logic = Connector(name="controller", interface="ControllerInterfuseLogic", optional=True)
-    _mcas_dict_holder = Connector(name="mcas_dict_holder", interface="McasDictHolderInterface", optional=True)
+    _mcas_logic = Connector(name="mcas", interface="McasInterfuseLogic", optional=True)
 
     # status vars
     _window_state = StatusVar(name="window_state", default=None)
@@ -82,6 +82,8 @@ class PLEScanGui(GuiBase):
     sigSaveScan = QtCore.Signal(object, object, object, object, object, object, object)
     sigSaveFinished = QtCore.Signal()
     sigShowSaveDialog = QtCore.Signal(bool)
+    sigMcasControlsChanged = QtCore.Signal(dict)
+    sigStopMcas = QtCore.Signal()
 
     _n_save_tasks = 0
     scan_data = None
@@ -162,12 +164,14 @@ class PLEScanGui(GuiBase):
         self._mw.channel_comboBox.currentTextChanged.connect(self._set_channel)
         self._mw.channel_comboBox.setCurrentText(self._scanning_logic._channel)
 
-        self._mcas_dict_holder = self._mcas_dict_holder()
-        if self._mcas_dict_holder is not None:
+        self._mcas_logic = self._mcas_logic()
+        if self._mcas_logic is not None:
             self._mw.add_dock_widget("MCAS")
-            self._mw.MCAS_widget.sigControlsChanged.connect(
-                                    self._ple_controls_changed
-                                )
+            self._mw.MCAS_widget.sigControlsChanged.connect(self._ple_controls_changed)
+            self.sigMcasControlsChanged.connect(self._mcas_logic.apply_controls, QtCore.Qt.QueuedConnection)
+            self.sigStopMcas.connect(self._mcas_logic.stop_outputs, QtCore.Qt.QueuedConnection)
+            self._mcas_logic.sigControlsApplied.connect(self._mcas_controls_applied, QtCore.Qt.QueuedConnection)
+            self._mcas_logic.sigControlError.connect(self._mcas_control_error, QtCore.Qt.QueuedConnection)
 
         # create microwave control window if microwave is set
         self._microwave_logic = self._microwave_logic()
@@ -209,6 +213,14 @@ class PLEScanGui(GuiBase):
         #                         )
 
         self.restore_scanner_settings()
+        if self._mcas_logic is not None:
+            controls = self._mw.MCAS_widget.controls
+            for key in ("a1", "a2", "repump", "microwave_enabled"):
+                controls[key] = False
+            self._mw.MCAS_widget.set_controls(controls)
+            self._ple_controls_changed(controls)
+            if controls["legacy_microwaves"]:
+                self.log.warning("Old Hz/dBm microwave settings were retained as legacy data and are not applied.")
         self.frequency_calibration_updated(
             self._scanning_logic.get_frequency_calibration_metadata()
         )
@@ -259,18 +271,22 @@ class PLEScanGui(GuiBase):
             self.frequency_calibration_updated
         )
         self._scanning_logic.sigScanSettingsChanged.disconnect(self.scanner_settings_updated)
-        self._mw.MCAS_widget.sigControlsChanged.disconnect(
-            self._ple_controls_changed
-        )
+        if self._mcas_logic is not None:
+            self._mw.MCAS_widget.sigControlsChanged.disconnect(self._ple_controls_changed)
+            self.sigStopMcas.emit()
+            self._mcas_logic.sigControlsApplied.disconnect(self._mcas_controls_applied)
+            self._mcas_logic.sigControlError.disconnect(self._mcas_control_error)
+            self.sigMcasControlsChanged.disconnect(self._mcas_logic.apply_controls)
+            self.sigStopMcas.disconnect(self._mcas_logic.stop_outputs)
 
         self.sigToggleOptimize.disconnect()
         self.sigOptimizerSettingsChanged.disconnect()
         self._mw.action_optimize_position.triggered[bool].disconnect()
         self._optimize_logic().sigOptimizeStateChanged.disconnect()
 
-        if self._microwave_logic() is not None:
-            self._microwave_logic().sigCwParametersUpdated.disconnect()
-            self._microwave_logic().sigCwStateUpdated.disconnect()
+        if self._microwave_logic is not None:
+            self._microwave_logic.sigCwParametersUpdated.disconnect()
+            self._microwave_logic.sigCwStateUpdated.disconnect()
 
         # if self._repump_logic is not None:
         #     self._scanning_logic.sigRepeatScan.disconnect()
@@ -351,6 +367,21 @@ class PLEScanGui(GuiBase):
 
     @QtCore.Slot(dict)
     def _ple_controls_changed(self, controls):
+        self._mw.MCAS_widget.setEnabled(False)
+        self.sigMcasControlsChanged.emit(controls)
+
+    @QtCore.Slot(dict)
+    def _mcas_controls_applied(self, controls):
+        self._mw.MCAS_widget.set_controls(controls)
+        self._mw.MCAS_widget.setEnabled(True)
+        self.sigScanSettingsChanged.emit({"ple_controls": controls})
+
+    @QtCore.Slot(str, dict)
+    def _mcas_control_error(self, message, controls):
+        self.log.error("PLE MCAS controls: %s", message)
+        self._mw.statusBar().showMessage("PLE MCAS: " + message, 10000)
+        self._mw.MCAS_widget.set_controls(controls)
+        self._mw.MCAS_widget.setEnabled(True)
         self.sigScanSettingsChanged.emit({"ple_controls": controls})
 
     @QtCore.Slot()
@@ -421,15 +452,6 @@ class PLEScanGui(GuiBase):
                 # Adjust crosshair size according to optimizer range
                 # self.update_crosshair_sizes()
 
-    def _init_mcas(self):
-
-        mw_constraints = self._microwave_logic.microwave_constraints
-        self._mw.Microwave_widget.set_constraints(mw_constraints)
-        self._mw.Microwave_widget.sig_microwave_params_updated.connect(self._microwave_logic.set_cw_parameters)
-        self._mw.Microwave_widget.sig_microwave_enabled.connect(self._microwave_logic.toggle_cw_output)
-        self._microwave_logic.sigCwParametersUpdated.connect(self._mw.Microwave_widget.update_params)
-        self._microwave_logic.sigCwStateUpdated.connect(self._mw.Microwave_widget.enable_microwave)
-        self._microwave_logic.sigCwParametersUpdated.emit(self._microwave_logic.cw_parameters)
     def _init_microwave(self):
 
         mw_constraints = self._microwave_logic.microwave_constraints
@@ -654,6 +676,8 @@ class PLEScanGui(GuiBase):
     @QtCore.Slot()
     def restore_scanner_settings(self):
         """ToDo: Document"""
+        if self._mcas_logic is not None:
+            self._mw.MCAS_widget.set_controls(self._scanning_logic.get_ple_controls())
         self.scanner_settings_updated(
             {
                 "frequency": self._scanning_logic.scan_frequency,
@@ -677,9 +701,6 @@ class PLEScanGui(GuiBase):
         """
         if not isinstance(settings, dict):
             settings = self._scanning_logic.scan_settings
-
-        if "ple_controls" in settings:
-            self._mw.MCAS_widget.set_controls(settings["ple_controls"])
 
         if self._mw.action_optimize_position.isChecked():  # self.module_uuid:
             return

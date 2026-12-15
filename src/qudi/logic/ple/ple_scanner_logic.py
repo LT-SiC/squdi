@@ -875,7 +875,10 @@ class PLEScannerLogic(ScanningProbeLogic):
             "a2": False,
             "repump": False,
             "init_charge": False,
+            "repump_duration_us": 0.0,
+            "microwave_enabled": False,
             "microwaves": [],
+            "legacy_microwaves": [],
         }
 
     @classmethod
@@ -884,9 +887,11 @@ class PLEScannerLogic(ScanningProbeLogic):
             raise TypeError("PLE controls must be provided as a dictionary.")
 
         controls = cls._default_ple_controls()
-        for key in ("a1", "a2", "repump", "init_charge"):
+        for key in ("a1", "a2", "repump", "init_charge", "microwave_enabled"):
             if key in settings:
                 controls[key] = bool(settings[key])
+        controls["repump_duration_us"] = float(settings.get("repump_duration_us", 0.0))
+        controls["legacy_microwaves"] = copy.deepcopy(settings.get("legacy_microwaves", []))
 
         microwaves = settings.get("microwaves", [])
         if not isinstance(microwaves, (list, tuple)):
@@ -894,12 +899,15 @@ class PLEScannerLogic(ScanningProbeLogic):
         for microwave in microwaves:
             if not isinstance(microwave, dict):
                 raise TypeError("Each PLE microwave setting must be a dictionary.")
-            if "frequency" not in microwave or "amplitude" not in microwave:
+            if "frequency" in microwave and "frequency_mhz" not in microwave:
+                controls["legacy_microwaves"].append(copy.deepcopy(microwave))
+                continue
+            if "frequency_mhz" not in microwave or "amplitude" not in microwave:
                 raise ValueError(
                     "Each PLE microwave setting needs frequency and amplitude values."
                 )
             controls["microwaves"].append({
-                "frequency": float(microwave["frequency"]),
+                "frequency_mhz": float(microwave["frequency_mhz"]),
                 "amplitude": float(microwave["amplitude"]),
             })
         return controls

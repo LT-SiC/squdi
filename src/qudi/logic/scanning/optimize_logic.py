@@ -177,16 +177,17 @@ class ScanningOptimizeLogic(LogicBase):
             if len(self._avail_axes) >= 3:
                 self._scan_sequence = [
                     (self._avail_axes[0].name, self._avail_axes[1].name),
-                    (self._avail_axes[2].name,),
+                    self._avail_axes[2].name,
                 ]
             elif len(self._avail_axes) == 2:
                 self._scan_sequence = [
                     (self._avail_axes[0].name, self._avail_axes[1].name)
                 ]
             elif len(self._avail_axes) == 1:
-                self._scan_sequence = [(self._avail_axes[0].name,)]
+                self._scan_sequence = [self._avail_axes[0].name]
             else:
                 self._scan_sequence = list()
+        self._scan_sequence = self.scan_sequence
         if self._data_channel is None:
             self._data_channel = tuple(channels.values())[0].name
 
@@ -235,7 +236,10 @@ class ScanningOptimizeLogic(LogicBase):
     @property
     def scan_sequence(self):
         # serialization into status variable changes step type <tuple> -> <list>
-        return [tuple(el) for el in self._scan_sequence]
+        return [
+            el if isinstance(el, str) else el[0] if len(el) == 1 else tuple(el)
+            for el in self._scan_sequence
+        ]
 
     @scan_sequence.setter
     def scan_sequence(self, sequence):

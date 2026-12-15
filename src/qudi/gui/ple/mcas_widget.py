@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 
-"""GUI controls for PLE state settings that do not directly actuate hardware."""
+"""GUI controls for PLE MCAS outputs and charge initialization settings."""
 
 import os
 from typing import cast
@@ -20,20 +20,23 @@ class MCASWidget(QtWidgets.QWidget):
     a2CheckBox: QtWidgets.QCheckBox
     repumpCheckBox: QtWidgets.QCheckBox
     initChargeCheckBox: QtWidgets.QCheckBox
+    microwaveCheckBox: QtWidgets.QCheckBox
+    repumpDurationSpinBox: QtWidgets.QDoubleSpinBox
     addMicrowaveButton: QtWidgets.QPushButton
     removeMicrowaveButton: QtWidgets.QPushButton
 
-    _FREQUENCY_RANGE = (0.0, 1e12)
-    _AMPLITUDE_RANGE = (-200.0, 100.0)
+    _FREQUENCY_RANGE = (0.0, 1e6)
+    _AMPLITUDE_RANGE = (0.0, 1.0)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         ui_file = os.path.join(os.path.dirname(__file__), 'mcas_widget.ui')
         uic.loadUi(ui_file, self)
         self._updating = False
+        self._legacy_microwaves = []
 
         self.microwaveTable.setHorizontalHeaderLabels(
-            ('Frequency [Hz]', 'Amplitude [dBm]')
+            ('Frequency [MHz]', 'Amplitude')
         )
         self.microwaveTable.verticalHeader().setVisible(False)
         self.microwaveTable.setSelectionBehavior(
@@ -48,8 +51,10 @@ class MCASWidget(QtWidgets.QWidget):
             self.a2CheckBox,
             self.repumpCheckBox,
             self.initChargeCheckBox,
+            self.microwaveCheckBox,
         ):
             checkbox.toggled.connect(self._emit_controls_changed)
+        self.repumpDurationSpinBox.editingFinished.connect(self._emit_controls_changed)
 
         self.addMicrowaveButton.clicked.connect(self._add_microwave_row)
         self.removeMicrowaveButton.clicked.connect(self._remove_microwave_rows)
@@ -61,9 +66,12 @@ class MCASWidget(QtWidgets.QWidget):
             'a2': self.a2CheckBox.isChecked(),
             'repump': self.repumpCheckBox.isChecked(),
             'init_charge': self.initChargeCheckBox.isChecked(),
+            'repump_duration_us': self.repumpDurationSpinBox.value(),
+            'microwave_enabled': self.microwaveCheckBox.isChecked(),
+            'legacy_microwaves': self._legacy_microwaves,
             'microwaves': [
                 {
-                    'frequency': cast(
+                    'frequency_mhz': cast(
                         ScienDSpinBox, self.microwaveTable.cellWidget(row, 0)
                     ).value(),
                     'amplitude': cast(
@@ -86,10 +94,13 @@ class MCASWidget(QtWidgets.QWidget):
             self.initChargeCheckBox.setChecked(
                 bool(controls.get('init_charge', False))
             )
+            self.microwaveCheckBox.setChecked(bool(controls.get('microwave_enabled', False)))
+            self.repumpDurationSpinBox.setValue(controls.get('repump_duration_us', 0.0))
+            self._legacy_microwaves = list(controls.get('legacy_microwaves', []))
             self.microwaveTable.setRowCount(0)
             for microwave in controls.get('microwaves', []):
                 self._add_microwave_row(
-                    microwave['frequency'],
+                    microwave['frequency_mhz'],
                     microwave['amplitude'],
                     emit=False,
                 )
@@ -107,12 +118,12 @@ class MCASWidget(QtWidgets.QWidget):
 
         frequency_spinbox = self._make_spinbox(
             self._FREQUENCY_RANGE,
-            'Hz',
+            'MHz',
             frequency,
         )
         amplitude_spinbox = self._make_spinbox(
             self._AMPLITUDE_RANGE,
-            'dBm',
+            '',
             amplitude,
         )
         self.microwaveTable.setCellWidget(row, 0, frequency_spinbox)
