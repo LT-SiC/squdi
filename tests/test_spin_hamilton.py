@@ -21,9 +21,11 @@ from qudi.logic.qudip_enhanced.analyze import get_transition_frequency
 from qudi.logic.transition_tracker import (
     GateParameters,
     RegisterRabiParameters,
+    RabiParametersStatic,
     Transition,
     TransitionTracker,
 )
+from qudi.logic.mcas.elements import WaveFile
 
 
 class SpinHamTests(unittest.TestCase):
@@ -295,6 +297,45 @@ class SpinHamTests(unittest.TestCase):
         self.assertAlmostEqual(scaled_rabi.amp, 0.4)
         self.assertAlmostEqual(scaled_rabi.pi2, 300.0)
         self.assertAlmostEqual(scaled_rabi.pi, 600.0)
+
+    def test_tracker_selects_nuclear_rabi_file_without_changing_register(self):
+        tracker = TransitionTracker.__new__(TransitionTracker)
+        tracker.transitions = [
+            Transition(name='si5 ms-1.5', parent=SimpleNamespace(_spin_number=1.5))
+        ]
+        tracker.register = SimpleNamespace(df=pd.DataFrame([{
+            'spin_name': 'Si5', 'subspace': '-3/2',
+            'pi2_amp': 0.8, 'pi2_dur': 150.0,
+        }]))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'si5 ms-1.5_rabi.dat'
+            path.write_text(
+                'amp0\ttransition\tomega\tdate\n'
+                '0\t-1.5\t0\t2025-01-01\n'
+                '0.5\t-1.5\t0.01\t2025-01-01\n'
+                '1\t-1.5\t0.02\t2025-01-01\n',
+                encoding='utf-8',
+            )
+            with patch('qudi.logic.transition_tracker.TT_LOG_DIR', directory):
+                rabi = tracker.rp('29si5 ms-1.5', source='file')
+                self.assertIsInstance(rabi, RabiParametersStatic)
+                wave = WaveFile(rp=rabi, filedata=np.array([
+                    [1.0, 0.0, 0.0, 0.0],
+                    [1.0, 0.005, 0.0, 0.0],
+                ]))
+                np.testing.assert_allclose(wave.amplitudes[:, 0], [0.0, 0.25])
+                self.assertAlmostEqual(tracker.rp('si5 ms-1.5', source='file', amp=0.5).omega, 0.01)
+                self.assertIsInstance(tracker.rp('si5 ms-1.5'), RegisterRabiParameters)
+                self.assertIsInstance(tracker.rp('si5 ms-1.5', source='register'), RegisterRabiParameters)
+                with self.assertRaisesRegex(Exception, 'no valid amplitude'):
+                    rabi.amplitude(omega=np.array([0.03]))
+                path.unlink()
+                with self.assertRaises(FileNotFoundError):
+                    tracker.rp('si5 ms-1.5', source='file')
+                with self.assertRaisesRegex(ValueError, 'No active nuclear transition'):
+                    tracker.rp('si9 ms-1.5', source='file')
+                with self.assertRaisesRegex(ValueError, 'source'):
+                    tracker.rp('si5 ms-1.5', source='unknown')
 
     def test_tracker_raises_when_register_pulse_data_is_missing(self):
         tracker = TransitionTracker.__new__(TransitionTracker)

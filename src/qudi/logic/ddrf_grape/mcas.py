@@ -13,7 +13,7 @@ MW_GATE_LEAD_US = 0.256
 
 
 def append_ddrf_grape(mcas, filepath, rp, *, mw_frequency, mw_amplitude,
-                      mw_phases_deg, rf_phase_deg=0.0, tni=None):
+                      mw_phases_deg, rf_phase_deg=0.0, tni=None, mw_gate_lead_us=MW_GATE_LEAD_US):
     """Append RF and electron-pi steps; all frequencies are in MHz.
 
     The caller must supply the measured RF calibration and the MW pulse phases.
@@ -49,9 +49,9 @@ def append_ddrf_grape(mcas, filepath, rp, *, mw_frequency, mw_amplitude,
     if not math.isclose(boundaries[-1], float(metadata["gate_duration_us"]), abs_tol=1e-9, rel_tol=0):
         raise ValueError("WaveFile duration does not match its metadata.")
     starts = centres - duration / 2
-    gate_starts = starts - MW_GATE_LEAD_US
+    gate_starts = starts - mw_gate_lead_us
     if np.any(gate_starts < -1e-9):
-        raise ValueError("The first electron pulse must start at least 0.256 us after the DDRF block begins.")
+        raise ValueError(f"The first electron pulse must start at least {mw_gate_lead_us} us after the DDRF block begins.")
 
     # Split rows at marker transitions without moving any RF or MW boundaries.
     sample_rate = E.__SAMPLE_FREQUENCY__

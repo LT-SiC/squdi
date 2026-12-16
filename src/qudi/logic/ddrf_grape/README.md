@@ -67,6 +67,18 @@ grid, rejects RF during pi pulses and checks RF amplitudes through the
 provided calibration. Its RF phase reference is the start of the DDRF block;
 `rf_phase_deg` optionally adds a global phase.
 
+For optimal control, select the measured nuclear Rabi file explicitly:
+
+```python
+rf_rp = tt.rp('si5 ms-1.5', source='file')
+```
+
+The spin must be active in TransitionTracker. This reads
+`si5 ms-1.5_rabi.dat` from the tracker log directory on each lookup and
+interpolates within its measured range, including zero for RF-off steps.
+The default nuclear lookup and precalibrated gates continue to use the register;
+`source='register'` selects it explicitly.
+
 `gateMW` opens 0.256 µs before each electron pi pulse and remains open during
 the pulse. RF continues during the lead time: the helper splits the robust RF
 step without changing the RF envelope, carrier phase, or electron-pulse times.

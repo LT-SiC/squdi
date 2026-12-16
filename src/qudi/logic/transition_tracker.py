@@ -2958,7 +2958,22 @@ class TransitionTracker(LogicBase):
         print("Returning Javids quickfix instead of intented code.")
         return RabiParametersSingle(rp=self.rabi_parameters[name], tni=tni, **kwargs)
 
-    def rp(self, name, **kwargs):
+    def rp(self, name, *, source=None, **kwargs):
+        """Return Rabi parameters; nuclear sources can be 'register' or 'file'."""
+        if source not in (None, 'register', 'file'):
+            raise ValueError("Rabi parameter source must be 'register' or 'file'.")
+        if source == 'file':
+            transition = self.transition(name)
+            if transition is None:
+                raise ValueError("No active nuclear transition found for '{}'.".format(name))
+            filepath = os.path.join(self.log_folder, '{}_rabi.dat'.format(transition.name))
+            rabi = RabiParametersStatic(filepath=filepath, transition_name=transition.name)
+            return RabiParametersSingle(rp=rabi, **kwargs) if kwargs else rabi
+        if source == 'register':
+            rabi = self._registered_rabi_parameters(name)
+            if rabi is None:
+                raise ValueError("No active nuclear transition found for '{}'.".format(name))
+            return RabiParametersSingle(rp=rabi, **kwargs) if kwargs else rabi
         if len(kwargs) == 1 and 'mixer_deg' in kwargs:
             return self.rabi_parameters['e_rabi_ou{:.0f}deg{}'.format(
                 1000*self._awg.mcas_dict.awgs['2g'].ch[1].output_amplitude,
