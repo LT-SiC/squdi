@@ -16,6 +16,8 @@ import datetime
 from importlib import reload as reload
 from scipy import special
 
+DEFAULT_MEASUREMENT_DATA_FOLDER = r"C:/Users/ehess/qudi/NucOps"
+
 # def full_wavelength(flf, target_length_mus):
 #     """
 #     WORKS FOR ONE OR TWO FREQUENCIES RIGHT NOW
@@ -164,8 +166,8 @@ def nuclear_settings(nuclear, ret_mcas, analyze_sequence, meas_code, pdc=None, *
         pdc = {}
     nuclear.reset_settings()
     if 'script_path' in kwargs:
-        #nuclear.make_save_location_params(script_path=kwargs['script_path'], folder=r"C:/Users/ehess/qudi/NucOps", sub_folder_kw="UserScripts")
-        nuclear.make_save_location_params(script_path=kwargs['script_path'], folder=r"D:/Data/NuclearOps", sub_folder_kw="UserScripts")
+        folder = getattr(nuclear, '_queue_data_folder', DEFAULT_MEASUREMENT_DATA_FOLDER)
+        nuclear.make_save_location_params(script_path=kwargs['script_path'], folder=folder, sub_folder_kw="UserScripts")
     for key, val in pdc.items():
         if hasattr(val, '__iter__'):
             nuclear.file_name += "_{}{}".format(key, "_".join([str(i) for i in val]))
@@ -224,8 +226,8 @@ def create_nuclear(script_path):
         raise Exception('Error: ', script_path)
     print(1)
     nuclear = qudi.logic.NuclearOPs.NuclearOPs()#TODO fill config here
+    nuclear._queue_script_path = script_path
     nuclear.make_save_location_params(script_path=script_path,
-                                      #folder= r"C:/Users/ehess/qudi/NucOps",
                                       folder=DEFAULT_MEASUREMENT_DATA_FOLDER,
                                       sub_folder_kw="UserScripts")
     print(2)
