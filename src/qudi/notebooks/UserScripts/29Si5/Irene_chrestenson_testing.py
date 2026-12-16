@@ -103,8 +103,7 @@ def settings(pdc={}):
         meas_code=meas_code
     )
 
-    #nuclear.analyze_type = 'consecutive'
-    nuclear.analyze_type = 'difference'
+    nuclear.analyze_type = 'average'
     nuclear.save_smartly = False
     #PLE refocus
     nuclear.do_ple_refocusA1 = False #not used 

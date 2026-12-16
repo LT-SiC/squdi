@@ -561,8 +561,8 @@ class RegisterRabiParameters:
             amplitude = value
             omega = self._pi2_omega * amplitude / self.pi2_amp
         else:
-            if np.any(value <= 0):
-                raise ValueError('Drive parameter values must be positive.')
+            if np.any(value < 0) or (key != 'omega' and np.any(value == 0)):
+                raise ValueError('Drive parameter values must be positive (omega may be zero).')
             if key == 'omega':
                 omega = value
             elif key == 'period':

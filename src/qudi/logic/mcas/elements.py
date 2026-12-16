@@ -358,6 +358,8 @@ class WaveFile(Base):
     @amplitudes.setter
     def amplitudes(self, val):
         val = np.around(val / __AMPLITUDE_GRANULARITY__) * __AMPLITUDE_GRANULARITY__
+        if not np.all(np.isfinite(val)):
+            raise ValueError('The Rabi calibration returned non-finite AWG amplitudes.')
         if np.any(val < 0.0):
             raise Exception('The rabi frequencies given in the robust pulse file result \n '
                             'in awg amplitudes smaller than 0 which indicates, \n '

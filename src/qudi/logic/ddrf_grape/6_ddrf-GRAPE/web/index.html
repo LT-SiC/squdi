@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GRAPE-DDRF Workbench</title>
+<meta name="description" content="Shaped-RF optimal control inside a DDRF dynamical-decoupling skeleton for selective CROT(±π/2) gates on NV and V2 nuclear spins.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div class="brand">
+    <h1>GRAPE-DDRF <em>Workbench</em></h1>
+    <p>Keep the electron's dynamical-decoupling skeleton, but let gradient optimal control shape the RF inside every window. Goal: a conditional rotation on one nuclear spin that leaves every other spin in the register alone.</p>
+    <p class="engine">Local version · every number on this page is computed by the Python files next to it: <code>physics.py</code> (Hamiltonian, DD timing, propagation, DDRF pulse, fidelity), <code>grape.py</code> (objective, exact gradient, L-BFGS / Adam), <code>benchmark.py</code> and <code>circuits.py</code>. <span id="srvStatus"></span></p>
+  </div>
+  <div class="gate" id="gateLabel">U = |0⟩⟨0|⊗R<sub>x</sub>(+θ) + |1⟩⟨1|⊗R<sub>x</sub>(−θ) on target · 𝟙 on bystanders</div>
+</header>
+
+<div class="app">
+<!-- ============ CONTROL RAIL ============ -->
+<aside class="rail" aria-label="Controls">
+  <section class="box">
+    <h2>Platform</h2>
+    <div class="fields">
+      <label class="f full">Preset
+        <select id="preset">
+          <option value="nv">NV · ¹³C register (4 spins)</option>
+          <option value="nvc">NV · crowded pair (1.1 kHz apart)</option>
+          <option value="v2">V2 in 4H-SiC · illustrative crowded ²⁹Si</option>
+          <option value="kuna">V2 in 4H-SiC · Kuna et al. 2025 (27 spins)</option>
+        </select>
+      </label>
+      <label class="f">B field <span class="u">mT</span><input id="B" type="number" step="0.1"></label>
+      <label class="f">Electron qubit <span class="u">m_s pair |0⟩ / |1⟩</span>
+        <select id="ms">
+          <option value="0,-1">0 / −1</option>
+          <option value="0,1">0 / +1</option>
+          <option value="0.5,-0.5">+½ / −½</option>
+          <option value="-0.5,-1.5">−½ / −³⁄₂</option>
+          <option value="1.5,0.5">+³⁄₂ / +½</option>
+        </select>
+      </label>
+    </div>
+    <p class="hint" id="presetNote"></p>
+  </section>
+
+  <section class="box">
+    <h2>Nuclear spins <button class="link" id="addSpin" type="button">+ Add spin</button></h2>
+    <div class="tbl-wrap">
+    <table class="spins" id="spinTbl">
+      <thead><tr><th>Name</th><th>Isotope</th><th>A∥ kHz</th><th>A⊥ kHz</th><th title="Target spin">Tgt</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table>
+    </div>
+    <p class="hint">H<sub>e</sub> = (ω<sub>L</sub> + m<sub>s,e</sub>A∥) I<sub>z</sub> + m<sub>s,e</sub>A⊥ I<sub>x</sub> with ω<sub>L</sub> = −γB, so f(m<sub>s</sub>) ≈ ω<sub>L</sub> + m<sub>s</sub>A∥. Pick one target; every other spin must end up untouched.</p>
+  </section>
+
+  <section class="box">
+    <h2>DDRF skeleton</h2>
+    <div class="fields">
+      <label class="f">π pulses N <span class="u">even</span><input id="N" type="number" min="2" max="80" step="2"></label>
+      <label class="f">τ <span class="u">µs (window = 2τ)</span><input id="tau" type="number" step="0.01" min="1"></label>
+      <label class="f">Rotation θ <span class="u">deg</span><input id="theta" type="number" step="1" min="1" max="180"></label>
+      <label class="f">RF resonant in <span class="u">electron state</span>
+        <select id="resBranch"><option value="1">|1⟩</option><option value="0">|0⟩</option></select>
+      </label>
+      <label class="f">Slices per window <span class="u">GRAPE freedom</span>
+        <select id="M"><option>1</option><option>2</option><option>4</option><option>8</option></select>
+      </label>
+      <div class="f" style="justify-content:flex-end"><button id="snap" type="button" title="Move τ to the nearest sweet spot (zero-area mode: best whole-period τ' near it)">Snap τ to sweet spot</button></div>
+      <label class="f">π pulse length t<sub>π</sub> <span class="u">ns · RF off during pulses</span><input id="tpi" type="number" step="10" min="0" max="5000"></label>
+      <div class="f"></div>
+      <label class="chk full" for="zeroArea"><input id="zeroArea" type="checkbox"><div>Zero-area RF<span>Every RF slice spans a whole number of carrier periods, so ∫B<sub>rf</sub>dt = 0 in every DD window for any pulse shape. τ' snaps to k·T<sub>rf</sub>.</span></div></label>
+    </div>
+    <p class="hint" id="sweetHint"></p>
+  </section>
+
+  <section class="box">
+    <h2>GRAPE</h2>
+    <div class="fields">
+      <label class="f">Optimiser
+        <select id="method"><option value="lbfgs">L-BFGS</option><option value="adam">Adam</option></select>
+      </label>
+      <label class="f">Bystander priority λ <span class="u">0 = plain gate F</span><input id="lam" type="number" step="0.5" min="0" max="20"></label>
+      <label class="f">Max RF Rabi <span class="u">kHz</span><input id="Omax" type="number" step="0.1" min="0.1"></label>
+      <label class="f">Step size <span class="u">Adam only</span><input id="lr" type="number" step="0.005" min="0.001"></label>
+      <label class="f">Iterations<input id="iters" type="number" step="10" min="10"></label>
+      <label class="f">Fine step <span class="u">ns</span><input id="dt" type="number" step="10" min="10" max="200"></label>
+      <label class="f">Robust: RF amp ± <span class="u">%</span><input id="ampPct" type="number" step="1" min="0" max="20"></label>
+      <label class="f">Robust: detuning ± <span class="u">kHz</span><input id="detK" type="number" step="0.1" min="0" max="5"></label>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button class="primary" id="run" type="button">Run GRAPE</button>
+      <button id="stop" type="button" disabled>Stop</button>
+      <button id="reset" type="button">Reset to DDRF</button>
+    </div>
+    <div class="progress" aria-hidden="true"><i id="prog"></i></div>
+    <p class="status" id="gStatus">Starts from the analytic DDRF pulse.</p>
+    <div class="row" style="margin-top:6px"><button id="copy" type="button">Copy pulse table (CSV)</button><span class="status" id="copyMsg"></span></div>
+    <textarea id="copyFallback" hidden readonly style="width:100%;height:90px;margin-top:6px;font-family:var(--mono);font-size:11px"></textarea>
+    <label class="f" style="margin-top:12px">WaveFile name <span class="u">.dat</span><input id="waveName" value="ddrf_grape" type="text"></label>
+    <div class="row" style="margin-top:6px"><button id="exportWave" type="button">Save GRAPE WaveFile</button></div>
+    <p class="status" id="waveStatus" aria-live="polite"></p>
+    <p class="hint">The file contains the RF envelope only. Set a nonzero π pulse length for MCAS playback; use calibrated RF and synchronized electron pulses. Fidelity assumes virtual-frame corrections.</p>
+  </section>
+</aside>
+
+<!-- ============ MAIN ============ -->
+<main class="main">
+  <div class="kpis">
+    <div class="box kpi"><div class="k"><i class="sw dash"></i>DDRF gate F</div><div class="v" id="kD">—</div><div class="s" id="kD2"></div></div>
+    <div class="box kpi"><div class="k"><i class="sw g"></i>GRAPE gate F</div><div class="v" id="kG">—</div><div class="s" id="kG2"></div></div>
+    <div class="box kpi"><div class="k">Gate time</div><div class="v" id="kT">—</div><div class="s" id="kT2"></div></div>
+    <div class="box kpi"><div class="k">DDRF Rabi Ω/2π</div><div class="v" id="kO">—</div><div class="s" id="kO2"></div></div>
+    <div class="box kpi"><div class="k">Split |f₀−f₁|</div><div class="v" id="kS">—</div><div class="s" id="kS2"></div></div>
+  </div>
+
+  <section class="box panel">
+    <div class="panel-h"><h3>Pulse sequence</h3>
+      <div class="legend"><span><i class="sw dash"></i>DDRF analytic</span><span><i class="sw g"></i>GRAPE</span><span><i class="sw e0" style="border-top-width:6px"></i>electron |0⟩</span><span><i class="sw e1" style="border-top-width:6px"></i>electron |1⟩</span></div>
+    </div>
+    <div class="sub" style="font-size:12px;color:var(--muted);margin-bottom:6px">Top strip: electron state for the branch that starts in |0⟩, with a tick at every π pulse. Below: RF amplitude and phase per slice in the frame of the RF carrier.</div>
+    <div class="cv"><canvas id="cvAmp"></canvas></div>
+    <div class="cv"><canvas id="cvPh"></canvas></div>
+  </section>
+
+  <section class="box panel" id="xtalk">
+    <div class="panel-h"><h3>Electron crosstalk from RF area <span id="xState"></span></h3>
+      <div class="row">
+        <label class="f" style="flex-direction:row;align-items:center;gap:6px" title="Fraction of the RF field along the electron quantisation axis">κ = B<sub>rf,∥</sub>/B<sub>rf</sub><input id="kappa" type="number" step="0.01" min="0" style="width:84px"></label>
+        <div class="legend"><span><i class="sw dash"></i>DDRF</span><span><i class="sw g"></i>GRAPE</span></div>
+      </div>
+    </div>
+    <div class="sub" style="font-size:12px;color:var(--muted);margin-bottom:4px">An RF component along the electron axis adds electron phase φ<sub>k</sub> = κ·(γ<sub>e</sub>/γ<sub>n</sub>)·Δm<sub>s</sub>·∫<sub>window k</sub> h<sub>rf</sub> dt. For ²⁹Si, γ<sub>e</sub>/γ<sub>n</sub> ≈ 3300, so a residual area of a few mrad turns into radians. Numbers are for the κ above (κ = 1 gives phase per unit κ). Each tile shows DDRF · <span style="color:var(--grape)">GRAPE</span>.</div>
+    <div class="kpis4" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+      <div class="kpi"><div class="k">Largest window phase</div><div class="v" id="xWin">—</div><div class="s">rad, max |φ<sub>k</sub>|</div></div>
+      <div class="kpi"><div class="k">Net phase after gate</div><div class="v" id="xNet">—</div><div class="s">rad, |Σ s<sub>k</sub>φ<sub>k</sub>|</div></div>
+      <div class="kpi"><div class="k">Largest phase at a π pulse</div><div class="v" id="xRun">—</div><div class="s">rad, twists the π-pulse axis</div></div>
+    </div>
+    <div class="grid2">
+      <div><p class="gtitle">Electron phase per DD window</p><div class="cv"><canvas id="cvXw"></canvas></div></div>
+      <div><p class="gtitle">Predicted test: net electron phase vs global RF phase offset</p><div class="cv"><canvas id="cvXs"></canvas></div>
+        <p class="hint">Shift the phase of the whole RF waveform by φ₀ and measure the electron phase after the sequence. With free timing it oscillates with this amplitude, which calibrates κ. With zero-area timing it stays flat. Run it with θ = 360° or with the carrier away from every nuclear line, so the electron does not entangle with the target.</p></div>
+    </div>
+  </section>
+
+  <div class="grid2">
+    <section class="box panel">
+      <div class="panel-h"><h3>Nuclear spectrum & RF content</h3>
+        <div class="legend"><span><i class="sw dash"></i>DDRF</span><span><i class="sw g"></i>GRAPE</span></div></div>
+      <div class="sub" style="font-size:12px;color:var(--muted);margin-bottom:6px">Sticks: nuclear frequencies with the electron in |0⟩ (green) or |1⟩ (orange). Curves: power spectrum of the RF envelope around the carrier.<span id="specNote"></span></div>
+      <div class="cv"><canvas id="cvSpec"></canvas></div>
+    </section>
+    <section class="box panel">
+      <div class="panel-h"><h3>GRAPE convergence</h3>
+        <div class="legend"><span><i class="sw dash"></i>DDRF start</span><span><i class="sw g"></i>GRAPE (ensemble mean)</span></div></div>
+      <div class="sub" style="font-size:12px;color:var(--muted);margin-bottom:6px">Gate infidelity 1 − F per iteration, averaged over the robustness ensemble.</div>
+      <div class="cv"><canvas id="cvConv"></canvas></div>
+    </section>
+  </div>
+
+  <section class="box panel">
+    <div class="panel-h"><h3>Per-spin result</h3><div class="sub">f<sub>e</sub> = |tr(W<sub>e</sub>†U<sub>e</sub>)|/2 after the best virtual-Z frame. Spin F = ((f<sub>0</sub>+f<sub>1</sub>)/2)². Bars count nines of F.</div></div>
+    <div class="tbl-wrap"><table class="res" id="resTbl"></table></div>
+    <ul class="advice" id="advice" aria-live="polite"></ul>
+  </section>
+
+  <section class="box panel">
+    <div class="panel-h"><h3>Nuclear trajectory</h3>
+      <div class="row">
+        <label class="f" style="flex-direction:row;align-items:center;gap:6px">Spin <select id="trajSpin" style="width:auto"></select></label>
+        <div class="seg" role="group" aria-label="Pulse for Bloch sphere"><button type="button" id="bD" aria-pressed="false">DDRF</button><button type="button" id="bG" aria-pressed="true">GRAPE</button></div>
+      </div>
+    </div>
+    <div class="legend" style="margin-bottom:6px"><span><i class="sw e0"></i>electron in |0⟩</span><span><i class="sw e1"></i>electron in |1⟩</span><span><i class="sw dash"></i>DDRF (dashed)</span><span>GRAPE (solid)</span></div>
+    <div class="bloch-wrap">
+      <div class="cv"><canvas id="cvTraj"></canvas></div>
+      <div><canvas id="cvBloch" class="bloch" width="260" height="260" aria-label="Bloch sphere, drag to rotate"></canvas>
+        <p class="hint" style="text-align:center;margin-top:2px">Rotating frame of the RF · drag to rotate</p></div>
+    </div>
+  </section>
+
+  <section class="box panel">
+    <div class="panel-h"><h3>τ landscape of analytic DDRF</h3>
+      <div class="row">
+        <label class="f" style="flex-direction:row;align-items:center;gap:6px">from<input id="sMin" type="number" step="1" style="width:74px"></label>
+        <label class="f" style="flex-direction:row;align-items:center;gap:6px">to<input id="sMax" type="number" step="1" style="width:74px"></label>
+        <span class="status">µs</span>
+        <button id="scan" type="button">Scan τ</button>
+      </div>
+    </div>
+    <div class="sub" style="font-size:12px;color:var(--muted);margin-bottom:6px">Fixed N, Ω rescaled so θ stays constant. Dotted lines mark sweet spots 2τ·|f₀−f₁| = n; ticks along the bottom mark bystander DD resonances τ<sub>k</sub> = (2k−1)/(2(|f₀|+|f₁|)). Click the chart to set τ.</div>
+    <div class="legend" style="margin-bottom:4px"><span><i class="sw" style="border-color:var(--ink)"></i>gate (all spins)</span><span><i class="sw dash" style="border-color:var(--ink-2)"></i>target only</span><span><i class="sw" style="border-color:var(--grape);border-top-width:8px;width:3px"></i>current τ</span></div>
+    <div class="cv"><canvas id="cvScan"></canvas></div>
+    <div class="progress" aria-hidden="true"><i id="sprog"></i></div>
+  </section>
+
+  <section class="box panel" id="bench">
+    <div class="panel-h"><h3>Gate benchmark</h3>
+      <div class="row">
+        <div class="seg" role="group" aria-label="Pulse to benchmark"><button type="button" id="bbD" aria-pressed="false">DDRF</button><button type="button" id="bbG" aria-pressed="true">GRAPE</button></div>
+        <label class="f" style="flex-direction:row;align-items:center;gap:6px">Pair: electron + <select id="bSpin" style="width:auto"></select></label>
+        <label class="f" style="flex-direction:row;align-items:center;gap:6px">Compare to <select id="bMode" style="width:auto"><option value="cnot">CNOT (after local frame)</option><option value="crot">CROT(±θ)</option></select></label>
+        <button id="bCopy" type="button">Copy as JSON</button><span class="status" id="bCopyMsg"></span>
+      </div>
+    </div>
+    <div class="sub" style="font-size:12px;color:var(--muted);margin-bottom:4px" id="bSub"></div>
+    <div class="kpis4">
+      <div class="kpi"><div class="k">Process F</div><div class="v" id="bFp">—</div><div class="s" id="bFp2"></div></div>
+      <div class="kpi"><div class="k">Avg gate F</div><div class="v" id="bFa">—</div><div class="s">(4F<sub>pro</sub>+1)/5</div></div>
+      <div class="kpi"><div class="k">Electron coherence</div><div class="v" id="bC">—</div><div class="s">kept by the other nuclei</div></div>
+      <div class="kpi"><div class="k">Full-register F</div><div class="v" id="bFull">—</div><div class="s" id="bFull2"></div></div>
+    </div>
+    <div class="bench-grid">
+      <div>
+        <p class="gtitle">Unitary part · basis |electron, nucleus⟩</p>
+        <div class="mats">
+          <figure class="mat"><figcaption>Re U <span>simulated</span></figcaption><div class="cv"><canvas id="mReU"></canvas></div></figure>
+          <figure class="mat"><figcaption>Im U <span>simulated</span></figcaption><div class="cv"><canvas id="mImU"></canvas></div></figure>
+          <figure class="mat"><figcaption>Re V <span id="vName1">ideal</span></figcaption><div class="cv"><canvas id="mReV"></canvas></div></figure>
+          <figure class="mat"><figcaption>Im V <span id="vName2">ideal</span></figcaption><div class="cv"><canvas id="mImV"></canvas></div></figure>
+        </div>
+        <div class="scalebar"><span>−1</span><i></i><span>+1</span></div>
+      </div>
+      <div>
+        <p class="gtitle">Pauli transfer matrix · R<sub>ij</sub> = tr(P<sub>i</sub> 𝓔(P<sub>j</sub>))/4</p>
+        <div class="ptms">
+          <figure class="mat"><figcaption>R <span>simulated channel</span></figcaption><div class="cv"><canvas id="mR"></canvas></div></figure>
+          <figure class="mat"><figcaption>R − R<sub>ideal</sub> <span id="errScale"></span></figcaption><div class="cv"><canvas id="mRE"></canvas></div></figure>
+        </div>
+        <div class="scalebar"><span>R: −1</span><i></i><span>+1</span><span id="sbErr"></span></div>
+      </div>
+    </div>
+    <div class="panel-h" style="margin-top:18px"><h3 style="font-size:14px">Coherent-error amplification</h3>
+      <div class="legend"><span><i class="sw dash"></i>DDRF</span><span><i class="sw g"></i>GRAPE</span></div></div>
+    <div class="sub" style="font-size:12px;color:var(--muted);margin-bottom:6px">Full-register fidelity of the gate applied k times against the ideal gate applied k times. Frame corrections are fixed at k = 1, as in an experiment. Coherent errors grow roughly as k². The long germ sequences in GST use the same effect.</div>
+    <div class="cv"><canvas id="cvAmpl"></canvas></div>
+  </section>
+
+  <div class="sec-head" id="circuits">
+    <span class="eyebrow">Circuits</span>
+    <h2>Entangle two nuclear spins through the electron</h2>
+    <p>A native (π/2) pulse on the electron, then CeROT on n₁ and on n₂, then C₁ROTₑ = L†·CeROT₁·L with L = R<sub>y</sub>(π/2) on the electron and a virtual R<sub>z</sub>(π/2) on n₁. This leaves the electron unentangled and n₁n₂ in a maximally entangled state, for a (π/2) pulse about x or about y. Every nucleus of the register is simulated in every gate, so crosstalk from the bystanders shows up as lost electron coherence. The joint circuit drives n₁ and n₂ in the same DD skeleton with two RF tones, which saves one gate's worth of electron π pulses. The platform, spin table, N, slices per window, t<sub>π</sub>, zero-area timing and Ω<sub>max</sub> come from the workbench above; θ is fixed to 90°.</p>
+  </div>
+
+  <section class="box panel" id="circCtl">
+    <div class="cfields">
+      <label class="f">Target n₁ <span class="u">also controls C₁ROTₑ</span><select id="cN1"></select></label>
+      <label class="f">Target n₂ <span class="u">second CeROT</span><select id="cN2"></select></label>
+      <label class="f">Electron preparation <span class="u">native pulse</span><select id="cPrep"><option value="x">(π/2) about x</option><option value="y">(π/2) about y</option></select></label>
+      <label class="f">τ′ near <span class="u">µs, RF-on half window</span><input id="cTau" type="number" step="0.5" min="2" value="20"></label>
+      <label class="f">GRAPE iterations <span class="u">per gate</span><input id="cIters" type="number" step="10" min="10" value="100"></label>
+      <label class="f">Coherence loss per π <span class="u">% of electron coherence</span><input id="cEps" type="number" step="0.05" min="0" value="0.5"></label>
+      <label class="f">Electron T₂ under DD <span class="u">ms · 0 = off</span><input id="cT2" type="number" step="0.1" min="0" value="0"></label>
+    </div>
+    <div class="row">
+      <button class="primary" id="cInd" type="button">Optimise individual gates</button>
+      <button class="primary" id="cJoint" type="button">Optimise dual-drive gate</button>
+      <button id="cStop" type="button" disabled>Stop</button>
+      <span class="status" id="cStatus">Gates start as analytic DDRF. τ′ for each gate is picked from a scan around the value above.</span>
+    </div>
+    <div class="progress" aria-hidden="true"><i id="cProg"></i></div>
+    <div class="circs">
+      <div class="circ-card"><h4>Sequential <span id="cSeqBadge"></span></h4><div class="svgwrap" id="circSeq"></div></div>
+      <div class="circ-card"><h4>Joint dual drive <span id="cJointBadge"></span></h4><div class="svgwrap" id="circJoint"></div></div>
+    </div>
+  </section>
+
+  <section class="box panel">
+    <div class="panel-h"><h3>Gates</h3><div class="sub">λ is the electron coherence kept through one gate: (1 − ε)<sup>N</sup>·e<sup>−T/T₂</sup>.</div></div>
+    <div class="tbl-wrap"><table class="res" id="cGates"></table></div>
+    <div class="panel-h" style="margin-top:14px"><h3 style="font-size:14px">Dual-drive pulse</h3>
+      <div class="legend"><span><i class="sw g"></i><span id="lgT1">tone 1</span></span><span><i class="sw" style="border-color:var(--tone2)"></i><span id="lgT2">tone 2</span></span><span><i class="sw dash"></i>DDRF start</span></div></div>
+    <div class="cv"><canvas id="cvDual"></canvas></div>
+  </section>
+
+  <section class="box panel">
+    <div class="panel-h"><h3>Circuit results</h3><div class="sub">Final-state fidelity after the best virtual-Z frame on e, n₁ and n₂. Each cell shows the value with electron noise; the value without noise is under it.</div></div>
+    <div class="tbl-wrap"><table class="res" id="cRes"></table></div>
+  </section>
+
+  <section class="box panel" id="tomo">
+    <div class="panel-h"><h3>Final-state tomography</h3>
+      <div class="row">
+        <div class="seg" role="group" aria-label="Circuit to show" id="tSel"></div>
+        <label class="chk" for="tNoise" style="align-items:center"><input id="tNoise" type="checkbox" checked><div>with electron noise</div></label>
+      </div>
+    </div>
+    <div class="sub" style="font-size:12px;color:var(--muted);margin-bottom:8px" id="tSub"></div>
+    <div class="bench-grid">
+      <div>
+        <p class="gtitle">Density matrix <span class="nc">ρ · basis |e, n₁, n₂⟩</span></p>
+        <div class="mats8">
+          <figure class="mat"><figcaption>Re ρ <span>simulated</span></figcaption><div class="cv"><canvas id="tReS"></canvas></div></figure>
+          <figure class="mat"><figcaption>Re ρ <span>ideal</span></figcaption><div class="cv"><canvas id="tReI"></canvas></div></figure>
+          <figure class="mat"><figcaption>Im ρ <span>simulated</span></figcaption><div class="cv"><canvas id="tImS"></canvas></div></figure>
+          <figure class="mat"><figcaption>Im ρ <span>ideal</span></figcaption><div class="cv"><canvas id="tImI"></canvas></div></figure>
+        </div>
+        <div class="scalebar"><span>−0.5</span><i></i><span>+0.5</span></div>
+      </div>
+      <div>
+        <p class="gtitle">Pauli expectation values <span class="nc">⟨P ⊗ P⟩ on n₁n₂</span></p>
+        <div class="legend" style="margin-bottom:4px"><span><i class="sw g" style="border-top-width:8px"></i>simulated</span><span><i class="sw" style="border-top:0;width:12px;height:9px;border:1.5px solid var(--ink)"></i>ideal</span></div>
+        <div class="cv"><canvas id="tPauli"></canvas></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="box panel" id="bcirc">
+    <div class="panel-h"><h3>Bloch-sphere evolution through the circuit</h3>
+      <div class="row">
+        <div class="seg" role="group" aria-label="Circuit"><button type="button" id="bcSeq" aria-pressed="false">Sequential</button><button type="button" id="bcJnt" aria-pressed="true">Joint</button></div>
+        <div class="seg" role="group" aria-label="Pulses"><button type="button" id="bcD" aria-pressed="false">DDRF</button><button type="button" id="bcG" aria-pressed="true">GRAPE</button></div>
+      </div>
+    </div>
+    <div class="sub" style="font-size:12px;color:var(--muted);margin-bottom:6px" id="bcSub">Reduced Bloch vectors of e, n₁ and n₂ with all nuclear spins of the register included. A vector shorter than 1 means that qubit is entangled with the others or has lost coherence. Points are taken at the DD echo points, the middle of each window, where the static hyperfine phase of every bystander is refocused. Between echoes the electron is briefly entangled with the whole register (Si1 alone dephases it within microseconds), so the purity there is not meaningful. The electron is shown in the toggling frame of the DD train and each nucleus in the frame of its own RF carrier. Local gates are drawn over a nominal 3% of the time axis.</div>
+    <div class="bl3">
+      <figure><figcaption>electron</figcaption><canvas id="bcE" width="260" height="260"></canvas><div class="rd" id="bcRe"></div></figure>
+      <figure><figcaption id="bcN1l">n₁</figcaption><canvas id="bcN1" width="260" height="260"></canvas><div class="rd" id="bcRn1"></div></figure>
+      <figure><figcaption id="bcN2l">n₂</figcaption><canvas id="bcN2" width="260" height="260"></canvas><div class="rd" id="bcRn2"></div></figure>
+    </div>
+    <div class="legend" style="justify-content:center;margin-top:4px"><span><i class="sw g"></i>simulated (all spins, electron noise)</span><span><i class="sw dash"></i>ideal gates</span></div>
+    <div class="player"><button id="bcPlay" type="button" aria-label="Play">▶ Play</button><input id="bcT" type="range" min="0" max="100" value="100" aria-label="Circuit time"><span class="status" id="bcTime"></span></div>
+    <div class="grid2" style="margin-top:6px">
+      <div>
+        <p class="gtitle">Purity of ρ(e, n₁, n₂)</p>
+        <div class="legend" style="margin-bottom:4px"><span><i class="sw" style="border-color:var(--ink)"></i>all effects</span><span><i class="sw" style="border-color:var(--tone2)"></i>bystander crosstalk only</span><span><i class="sw dash"></i>electron noise only</span></div>
+        <div class="cv"><canvas id="cvBcP"></canvas></div>
+      </div>
+      <div>
+        <p class="gtitle">Crosstalk budget · fidelity lost to each bystander</p>
+        <div class="sub" style="font-size:12px;color:var(--muted);margin-bottom:4px" id="bcBudSub"></div>
+        <div class="cv"><canvas id="cvBud"></canvas></div>
+      </div>
+    </div>
+    <div class="panel-h" style="margin-top:18px"><h3 style="font-size:14px">Gate view · conditional nuclear trajectories</h3>
+      <div class="seg" role="group" aria-label="Gate" id="gvSel"></div></div>
+    <div class="sub" style="font-size:12px;color:var(--muted);margin-bottom:6px">Same view as the single-gate chapter, for the gates of the circuit selected above. Each nucleus starts in |0⟩ and is followed separately for the electron starting in |0⟩ (green) or |1⟩ (orange), in the rotating frame of its own resonance. A CeROT target ends on the equator at ∓y (after its virtual-Z frame); an idle nucleus should stay near the pole. The DDRF / GRAPE switch above applies here too.</div>
+    <div class="gvgrid">
+      <div class="gvchart">
+        <div class="legend" style="margin-bottom:4px"><span><i class="sw e0"></i>electron |0⟩</span><span><i class="sw e1"></i>electron |1⟩</span><span><i class="sw" style="border-color:var(--ink-2)"></i><span id="gvL1">n₁</span></span><span><i class="sw dash" style="border-color:var(--ink-2)"></i><span id="gvL2">n₂</span></span></div>
+        <div class="cv"><canvas id="cvGv"></canvas></div>
+      </div>
+      <figure><figcaption id="gvC1">n₁</figcaption><canvas id="gvB1" class="bs" width="240" height="240"></canvas><div class="rd" id="gvR1"></div></figure>
+      <figure><figcaption id="gvC2">n₂</figcaption><canvas id="gvB2" class="bs" width="240" height="240"></canvas><div class="rd" id="gvR2"></div></figure>
+    </div>
+  </section>
+
+  <section class="box prose" id="notes">
+    <h2>The idea in one page</h2>
+    <div class="cols">
+      <div>
+        <h3>1 · What DDRF already does</h3>
+        <p>The electron runs a CPMG-type train of N π pulses with spacing 2τ. RF at the target's frequency in one electron state (f<sub>1</sub> here) is applied in every window. Because the electron alternates, the branch that starts in |0⟩ is resonant in the even windows and the branch that starts in |1⟩ in the odd windows. The RF phase of window k is updated to cancel the precession the nucleus picked up while it was off resonance:</p>
+        <div class="eq">φ_k = ψ_b(k) + Σ_(j&lt;k, off) (ω_off − ω_rf)·t_j
+ψ = 0 for branch |0⟩,  π for branch |1⟩</div>
+        <p>The two branches then rotate about +x and −x. That is the CROT(±θ), maximally entangling at θ = π/2, while DD keeps the electron coherent.</p>
+        <h3>2 · Where the closed-form pulse loses fidelity</h3>
+        <ul>
+          <li><b>Off-resonant driving</b> in the other electron state piles up unless each window spans a whole number of beat periods, 2τ·|f₀−f₁| = n. These are the sweet spots in the τ scan.</li>
+          <li><b>A⊥ tilts the quantisation axis</b>, which changes the effective Rabi frequency and the rotation axis differently in each branch.</li>
+          <li><b>Crowded spectra.</b> A bystander within about Ω of the carrier is rotated too. The NV crowded preset shows this: the gate F drops below 0.9.</li>
+          <li><b>DD resonances</b> of bystanders at τ<sub>k</sub> = (2k−1)/(2(|f₀|+|f₁|)) entangle them with the electron, whatever the RF does.</li>
+        </ul>
+      </div>
+      <div>
+        <h3>3 · GRAPE inside the skeleton</h3>
+        <p>Keep the π-pulse times fixed, so the electron stays decoupled and the sequence is still something the AWG and the DD calibration already support. The controls are the RF quadratures (u, v) in M slices per window. The carrier stays at f<sub>rf</sub>; shaped I/Q lets the optimiser move spectral weight away from bystanders.</p>
+        <p>The electron is only flipped by the ideal π pulses and the nuclei do not couple to each other, so the full propagator is block diagonal and factorises:</p>
+        <div class="eq">U = Σ_e |e⟩⟨e| ⊗ ⊗_n U_e⁽ⁿ⁾
+F = ( [Π_n f_0⁽ⁿ⁾ + Π_n f_1⁽ⁿ⁾] / 2 )²
+f_e⁽ⁿ⁾ = |tr(W_e⁽ⁿ⁾† U_e⁽ⁿ⁾)| / 2</div>
+        <p>Targets are W = R<sub>x</sub>(±θ) for the target and 𝟙 for bystanders. Each nucleus gets a free virtual-Z frame, and the electron phase between branches is free. The cost grows linearly with the number of spins, so the page runs the whole optimisation in your browser. Gradients come from one extra forward pass: each fine step adds dt·∂h<sub>x</sub>/∂u·Im[(F<sub>s</sub>W†U F<sub>s</sub>†)<sub>10</sub>]. The optional ensemble (RF amplitude ±%, field detuning ±kHz) makes the pulse robust. The default optimiser is L-BFGS on a smooth map that keeps every slice inside the Ω<sub>max</sub> disk. Adam is kept for comparison.</p>
+        <h3>Why a bystander can stay at 0.95</h3>
+        <p>Every bystander is in the objective. A low bystander F means the pulse lacks the resources to separate that spin, not that the spin was ignored. The per-spin table shows which resource is missing:</p>
+        <ul>
+          <li><b>RF off F &lt; 0.999</b>: the π-pulse spacing sits on a DD resonance of that spin. RF cannot fix this; move τ.</li>
+          <li><b>T·Δ &lt; 3</b>: the gate is too short to tell the bystander's line from the carrier. Lengthen the gate. In the V2 preset at the n = 1 sweet spot, doubling N takes Si3 from about 0.90 to 0.99.</li>
+          <li><b>Otherwise</b>: more slices, a higher Ω<sub>max</sub> or more iterations. Bystander priority λ adds λ·Σ log F<sub>n</sub> over bystanders to the objective. It moves error from bystanders to the target along a fixed trade-off, so use it when an idle spin matters more than the last digit on the target.</li>
+        </ul>
+        <h3>Circuits and the dual drive</h3>
+        <p>The circuit section simulates the whole register through every gate. Electron π pulses and local gates are ideal. Each DDRF gate splits the state into the two electron branches, so the circuit becomes a sum over electron paths (8 for the sequential circuit, 4 for the joint one). Bystanders are traced out exactly, pair by pair of paths. Electron dephasing enters as a factor λ per gate on pairs of paths that differ in that gate. System nuclei get ideal RF phase tracking (virtual Z) between gates. The dual-drive gate uses one RF tone per target, each resonant with its target in the same electron state, with its own analytic DDRF phase updates as the starting point. In zero-area mode each tone plays the largest whole number of its own periods that fits the window. This keeps both tones exactly zero-area without quantising τ. One τ′ cannot hit the sweet spot of both targets, so the joint τ′ comes from a scan and GRAPE removes the residual off-resonant error.</p>
+        <h3>Zero-area RF</h3>
+        <p>With a constant I/Q slice the RF area is only an edge term, at most 4Ω/ω<sub>rf</sub>, whatever the slice length. It cannot be cancelled by small amplitude tweaks, but it vanishes exactly when each slice spans a whole number of carrier periods. The zero-area option therefore quantises the RF-on part of each half window to τ' = k·T<sub>rf</sub> and splits windows into whole periods. That holds for any GRAPE shape and for any absolute carrier phase, so it also survives finite π pulses (the RF is gated off for t<sub>π</sub>/2 on each side). The DD-resonance comb of strongly coupled spins (Si1, the ¹³C) is denser than T<sub>rf</sub>, so choose k with “Find best τ” or the τ scan, which then runs on the whole-period grid. The exported CSV lists every slice with its number of RF periods, amplitude and carrier phase at its start, ready for an AWG.</p>
+        <h3>Real register: Kuna et al. 2025</h3>
+        <p>The Kuna preset loads all 27 hyperfine pairs from Table I of <a href="https://arxiv.org/abs/2512.20281" target="_blank" rel="noopener">arXiv:2512.20281</a>. With the NMR sign convention the model reproduces the paper's measured ω<sub>±3/2</sub> to about 0.1 kHz. At the default τ much of the bystander error comes from the π-pulse spacing itself (check the RF off column). Shaped RF can undo part of it, because the drive can counter-rotate a bystander that the DD train has disturbed. With 27 spins, 100 GRAPE iterations take roughly 10 to 30 s in the browser. In the default setting (target Si5, τ = 19.33 µs, N = 20) DDRF gives F ≈ 0.967 and GRAPE reaches F ≈ 0.999.</p>
+        <h3>Benchmarks</h3>
+        <p>The benchmark panel shows the gate as an experiment would see it on the electron and one nucleus: the 4×4 unitary part, its Pauli transfer matrix and the process fidelity against CNOT or CROT. For a bystander the ideal is the identity. In simulation the PTM is what gate-set tomography would reconstruct, up to gauge. The next step is to load it into pyGSTi as the target model and compare it with GST data from the lab. Repeating the gate k times is the simplest GST-style check for coherent errors.</p>
+        <h3>4 · What the model leaves out, and next steps</h3>
+        <ul>
+          <li>Ideal, instantaneous electron π pulses and no electron or nuclear T₂. Next: finite XY8 pulses and a quasi-static noise ensemble.</li>
+          <li>No nuclear–nuclear coupling and no host ¹⁴N or ¹⁵N. Next: add pairs as 4×4 blocks.</li>
+          <li>No hyperfine enhancement of the RF Rabi frequency, which differs between m<sub>s</sub> states. It is easy to add as a per-branch gain.</li>
+          <li>RF is integrated in the lab frame with linear polarisation, so Bloch–Siegert shifts are included and there is no RWA.</li>
+          <li>Hardware constraints: add a smoothness or bandwidth penalty, and make τ and N optimisation variables.</li>
+          <li>V2 (S = 3/2): any m<sub>s</sub> pair can host the qubit. Leakage to the other levels matters once π pulses are finite.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+</main>
+</div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>

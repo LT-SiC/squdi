@@ -226,7 +226,7 @@ def create_nuclear(script_path):
     nuclear = qudi.logic.NuclearOPs.NuclearOPs()#TODO fill config here
     nuclear.make_save_location_params(script_path=script_path,
                                       #folder= r"C:/Users/ehess/qudi/NucOps",
-                                      folder= r"D:/Data/NuclearOps",
+                                      folder=DEFAULT_MEASUREMENT_DATA_FOLDER,
                                       sub_folder_kw="UserScripts")
     print(2)
     nuclear_name = "NuclearOPs{}_{}".format(nuclear.file_name, datetime.datetime.strftime(nuclear.date_of_creation, nuclear.__TITLE_DATE_FORMAT__))

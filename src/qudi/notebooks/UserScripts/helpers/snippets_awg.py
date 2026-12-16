@@ -4259,8 +4259,8 @@ def DDRF(mcas,
         wait_no_new_segment(
             mcas,
             MW_open_awg,
-            gate_RF=False,
-            gate_MW=True
+            gateRF=False,
+            gateMW=True
         )
 
         # -------------------------------------------------------------
@@ -4302,14 +4302,14 @@ def DDRF(mcas,
             wait_no_new_segment(
                 mcas,
                 awg_time(padding_time),
-                gate_RF=True
+                gateRF=True
             )
 
         wait_no_new_segment(
             mcas,
             MW_open_awg,
-            gate_RF=True,
-            gate_MW=True
+            gateRF=True,
+            gateMW=True
         )
 
     # -------------------------------------------------------------------------
@@ -4332,8 +4332,8 @@ def DDRF(mcas,
         wait_no_new_segment(
             mcas,
             MW_open_awg,
-            gate_RF=True,
-            gate_MW=True
+            gateRF=True,
+            gateMW=True
         )
 
         print(
@@ -4542,7 +4542,7 @@ def DDRF(mcas,
             wait_no_new_segment(
                 mcas,
                 awg_time(padding_1),
-                gate_RF=True
+                gateRF=True
             )
 
         print(
@@ -4555,8 +4555,8 @@ def DDRF(mcas,
         wait_no_new_segment(
             mcas,
             MW_open_awg,
-            gate_RF=False,
-            gate_MW=True
+            gateRF=False,
+            gateMW=True
         )
 
         erabi(

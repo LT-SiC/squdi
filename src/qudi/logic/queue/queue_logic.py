@@ -17,6 +17,7 @@ import time
 import traceback
 from qudi.core.module import LogicBase
 from qudi.core.connector import Connector
+from qudi.core.configoption import ConfigOption
 import multiprocess
 from queue import Queue   
 import shutil
@@ -289,6 +290,8 @@ class ScriptQueueList(collections.abc.MutableSequence):
 # Main queue_logic (original preserved, with adapter additions)
 # ----------------------------
 class QueueLogic(LogicBase):
+    _measurement_data_folder = ConfigOption(name='measurement_data_folder', default=None, missing='nothing')
+
     # declare connections
     mcas_dict_holder    = Connector(interface='McasDictHolderInterface') # Why not McasDictHolder
     transition_tracker  = Connector(interface = 'TransitionTracker')
@@ -360,6 +363,9 @@ class QueueLogic(LogicBase):
 
     def on_activate(self):
         print("Activating queuelogic")
+        if self._measurement_data_folder is not None and (
+                not isinstance(self._measurement_data_folder, str) or not self._measurement_data_folder.strip()):
+            raise ValueError("measurement_data_folder must be a non-empty path string.")
         # crucial modules
         self._awg                       = self.mcas_dict_holder()
         self._tt                        = self.transition_tracker()
@@ -962,6 +968,12 @@ class QueueLogic(LogicBase):
             self._main_thread_caller.call(load_script)
         else:
             load_script()
+        nuclear = self._script_nuclear(task_name)
+        if self._measurement_data_folder is not None and hasattr(nuclear, '_queue_script_path'):
+            nuclear._queue_data_folder = self._measurement_data_folder
+            nuclear.make_save_location_params(script_path=nuclear._queue_script_path,
+                                              folder=nuclear._queue_data_folder,
+                                              sub_folder_kw="UserScripts")
         return task_name
 
     def set_stop_request(self):
