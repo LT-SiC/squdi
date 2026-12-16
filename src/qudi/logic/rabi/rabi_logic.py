@@ -51,7 +51,7 @@ class RabiLogic(LogicBase, rabi_default):
     sigFitPerformed = QtCore.Signal(float)
     sigUnits=QtCore.Signal(int)
     sigSaveRequested = QtCore.Signal()
-    waveform="sinehermite"
+    waveform="sine" #sinehermite
     starting_time=0
 
     def on_activate(self):
@@ -537,7 +537,7 @@ class RabiLogic(LogicBase, rabi_default):
             seq.asc(name="gateMW", gateMW=True, length_mus=E.round_length_mus_to_x_multiple_ps(gateMW_dur, 64))
             seq.asc(name="Tau_pulse" + str(duration),
                     pd2g1={"type": self.waveform, "frequencies": [self.rabi_MW1_Freq],
-                            "amplitudes":[ _powers[0]]},
+                            "amplitudes":[_powers[0]]},
                     length_mus=duration,
                     gateMW=True)  # self.rabi_piPulseDuration is divided by 1000 to be in µs
     

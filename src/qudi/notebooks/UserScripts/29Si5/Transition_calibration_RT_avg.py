@@ -27,56 +27,35 @@ def ret_ret_mcas(pdc):
         mcas = MultiChSeq(name=sequence_name, ch_dict={'2g': [1, 2], 'ps': [1]})
         trans = {}
         for idx, _I_ in current_iterator_df.iterrows():
-            for t in ['L','C','R']:
-                for i in [1,2]:
-                    trans[t+str(i)] = self.queue._tt.mfl(td={self.queue._tt.si29_list[0]:[-0.5,0.5]}, ms_trans=t)[i-1]
-            if 'L' in _I_['trans']:
-                state = 'm12'
-            elif 'C' in _I_['trans']:
-                state = 'm12'
-            elif 'R' in _I_['trans']:
-                state = 'p12'
-                
-            amp, pi_dur, pi2_dur = sna.get_hardcoded_e_values_for_control(_I_['trans']+'2')
-            
-            amp = amp / _I_['factor']
-            pi_dur = pi_dur * _I_['factor']
-
-            t = _I_['trans']
-            freq1 =np.mean([trans[t+'1'], trans[t+'2']]) +_I_['mw_freq']
-            #print(np.mean([trans[t+'1'], trans[t+'2']]), amp, pi_dur)
-            
-            # Signal
-            sna.repump(mcas, 2)
-            mcas.asc(length_mus=E.round_length_mus_to_x_multiple_ps(0.256), gateMW = True, name='gateMW')
-            sna.electron_rabi(
-                mcas,
-                new_segment=True,
-                length_mus=E.round_length_mus_to_x_multiple_ps(pi_dur),
-                gateMW = True,
-                amplitudes=[amp],
-                frequencies=[freq1],
-                mixer_deg=[-90],
-                pulseshape='sinehermite'
-            )
+            mcas.start_new_segment(name='pulsed')
+            mcas.asc(length_mus=E.round_length_mus_to_16_multiple_ps(1), repump = True, name='repump')
+            mcas.asc(length_mus=E.round_length_mus_to_16_multiple_ps(10), name='Decay') # to prevent to much heating
+            mcas.asc(length_mus=E.round_length_mus_to_16_multiple_ps(0.256), gateMW = True, name='gateMW')
+            #pd2g1 = {'frequencies': np.array([5810.7, 5814.5])-140,
+            pd2g1 = {'frequencies': np.array([5810.7])-140,
+                     'type': 'sine', 
+                     'amplitudes': [_I_['amp']],
+                     'phases': [0],
+                     }
+            mcas.asc(pd2g1=pd2g1, gateMW=True, name='MW', length_mus = E.round_length_mus_to_16_multiple_ps(_I_['dur']))
             sna.ssr(mcas = mcas, queue=self.queue, frequencies=[3000], wait_dur=0.0, robust=False,
-                            nuc='offres', mixer_deg=-90, eom_ampl=0.0, step_idx=0, laser_dur=E.round_length_mus_to_x_multiple_ps(_I_['t_read']))
+                            nuc='offres', mixer_deg=-90, eom_ampl=0.0, step_idx=0, laser_dur=E.round_length_mus_to_16_multiple_ps(_I_['t_read']))
 
-            # Background    
-            sna.repump(mcas, 2)
-            mcas.asc(length_mus=E.round_length_mus_to_x_multiple_ps(0.256), gateMW = True, name='gateMW')
-            sna.electron_rabi(
-                mcas,
-                new_segment=True,
-                length_mus=E.round_length_mus_to_x_multiple_ps(pi_dur),
-                gateMW = True,
-                amplitudes=[0],
-                frequencies=[freq1],
-                mixer_deg=[-90],
-                pulseshape='sinehermite'
-            )
-            sna.ssr(mcas = mcas, queue=self.queue, frequencies=[3000], wait_dur=0.0, robust=False,
-                            nuc='offres', mixer_deg=-90, eom_ampl=0.0, step_idx=1, laser_dur=E.round_length_mus_to_x_multiple_ps(_I_['t_read']))
+            # # Background    
+            # sna.repump(mcas, 1)
+            # mcas.asc(length_mus=E.round_length_mus_to_x_multiple_ps(0.256), gateMW = True, name='gateMW')
+            # sna.electron_rabi(
+            #     mcas,
+            #     new_segment=True,
+            #     length_mus=E.round_length_mus_to_x_multiple_ps(pi_dur),
+            #     gateMW = True,
+            #     amplitudes=[0],
+            #     frequencies=[freq1],
+            #     mixer_deg=[-90],
+            #     pulseshape='sinehermite'
+            # )
+            # sna.ssr(mcas = mcas, queue=self.queue, frequencies=[3000], wait_dur=0.0, robust=False,
+            #                 nuc='offres', mixer_deg=-90, eom_ampl=0.0, step_idx=1, laser_dur=E.round_length_mus_to_x_multiple_ps(_I_['t_read']))
             
         self.queue._gated_counter.set_n_values(mcas, self.number_of_simultaneous_measurements)
 
@@ -86,7 +65,7 @@ def ret_ret_mcas(pdc):
 def settings(pdc={}):
     ana_seq=[
         ['result', '>', 1, 1, 0, 1],
-        ['result', '>', 1, 1, 0, 1],
+        #['result', '>', 1, 1, 0, 1],
         # ['init', '>', 1, 1, 0, 1],
         # ['init', '>', 5, 1, 0, 1],
     ]
@@ -107,7 +86,7 @@ def settings(pdc={}):
 
     nuclear.x_axis_title = 'Freq [MHz]'
     #nuclear.analyze_type = 'consecutive'
-    nuclear.analyze_type = 'difference' #experimental feature for the fast 
+    nuclear.analyze_type = 'average' #experimental feature for the fast 
     nuclear.save_smartly = False
     #PLE refocus
     nuclear.do_ple_refocusA1 = False #not used 
@@ -125,7 +104,7 @@ def settings(pdc={}):
     nuclear.do_repump = False
 
     nuclear.ple_refocus_interval = 200
-    nuclear.confocal_refocus_interval = 200  # seconds
+    nuclear.confocal_refocus_interval = 1200  # seconds
     nuclear.odmr_refocus_interval= 1800
 
     #rabi refocus ?
@@ -135,21 +114,21 @@ def settings(pdc={}):
 
     nuclear.parameters = OrderedDict( 
         (
-            ('sweeps', range(10)),
-            ('A2_power',[4]),
-            ('omega',[.3]),
-            ('t_read',[0.512]),
-            ('factor',[1]),
-            ('trans',['L', 'R']),
-            ('mw_freq', np.arange(-10,10,0.3)),
+            ('sweeps', range(500)),
+            ('t_read', [0.256]),
+            ('dur',[0.22]),
+            #('dur',np.arange(0,0.8,0.032)),
+            ('amp',[0.95/2,0.]),
+            #('mw_freq', np.array([5010.7, 5014.5])-140),
+            ('mw_freq', np.arange(5805.7, 5819.5,0.4)-140),
         )
     )
-    nuclear.number_of_simultaneous_measurements = len(nuclear.parameters['mw_freq'])
+    nuclear.number_of_simultaneous_measurements =len(nuclear.parameters['mw_freq'])
 
 def run_fun(abort, **kwargs):
     print(1,' Nuclear started!!!')
     nuclear.queue = kwargs['queue']
-    nuclear.queue._gated_counter.readout_duration = 60*1e6
+    nuclear.queue._gated_counter.readout_duration = 30*1e6
     nuclear.pld.fit_function='lorentz'
     nuclear.hashed = False
     nuclear.debug_mode = False

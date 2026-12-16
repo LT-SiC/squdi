@@ -47,9 +47,9 @@ class ODMRWindow(QtWidgets.QMainWindow):
         super().__init__()
         uic.loadUi(ui_file, self)
 
-class ODMRGUI(GuiBase):
+class OdmrGui(GuiBase):
 
-    odmrlogic = Connector(name="odmr_logic", interface="ODMRLogic_holder")
+    odmr_logic = Connector(name="odmr_logic", interface="ODMRLogic_holder")
     data_logic = Connector(
         name="data_logic", interface="ODMRDataLogic", optional=True
     )
@@ -79,7 +79,7 @@ class ODMRGUI(GuiBase):
         # Configuring the dock widgets
         # Use the inherited class 'CounterMainWindow' to create the GUI window
         self._mw = ODMRWindow()
-        self._odmr_logic= self.odmrlogic()
+        self._odmr_logic= self.odmr_logic()
         self._data_logic = self.data_logic()
         self.initialize_connections_and_defaultvalues()
 

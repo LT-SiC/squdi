@@ -25,20 +25,48 @@ def ret_ret_mcas(pdc):
     def ret_mcas(self, current_iterator_df, sequence_name = None):        
         sequence_name = 'NuclearOps' if sequence_name is None else sequence_name
         mcas = MultiChSeq(name=sequence_name, ch_dict={'2g': [1, 2], 'ps': [1]})
+        tt = self.queue._tt
         trans = {}
+        for t in ['L', 'C', 'R']:
+            for i in [1, 2]:
+                trans[t + str(i)] = tt.mfl(td={tt.si29_list[0]: [-0.5, 0.5]}, ms_trans=t)[i - 1]
         for idx, _I_ in current_iterator_df.iterrows():
-            mcas.start_new_segment(name='ODMR')
+            mcas.start_new_segment(name='Start')
+            trans_idx = _I_['trans_idx']
+            ampL = tt.rp('e_rabi_ou350deg-90-L'+trans_idx, omega=.5).amp
+            # ampC = tt.rp('e_rabi_ou350deg-90-C'+trans_idx, period=_I_['period']).amp
+            # ampR = tt.rp('e_rabi_ou350deg-90-R'+trans_idx, period=_I_['period']).amp
+            
 
-            mcas.asc(length_mus=E.round_length_mus_to_x_multiple_ps(2.048), repump = True)
-            mcas.asc(length_mus=E.round_length_mus_to_x_multiple_ps(0.512))
-            mcas.asc(length_mus=E.round_length_mus_to_x_multiple_ps(_I_['dur']), name='MWPulse', pd2g1 = {"type":"sine", "frequencies":[_I_['freq']],"amplitudes":[_I_['amp']]})
-            sna.ssr(mcas = mcas, queue=self.queue, frequencies=[3000], wait_dur=0.0, robust=False,
-                nuc='offres', mixer_deg=-90, eom_ampl=0.0, step_idx=0, laser_dur=E.round_length_mus_to_x_multiple_ps(_I_['t_read']))
-            mcas.asc(length_mus=E.round_length_mus_to_x_multiple_ps(2.048), repump = True)
-            mcas.asc(length_mus=E.round_length_mus_to_x_multiple_ps(0.512))
-            sna.ssr(mcas = mcas, queue=self.queue, frequencies=[3000], wait_dur=0.0, robust=False,
-                nuc='offres', mixer_deg=-90, eom_ampl=0.0, step_idx=1, laser_dur=E.round_length_mus_to_x_multiple_ps(_I_['t_read']))
+            mcas.asc(length_mus=E.round_length_mus_to_16_multiple_ps(1.024), repump = True)
+            wf = E.WaveFile(
+                filepath = _I_['wavefile'],
+                rp=tt.rabi_parameters["e_rabi_ou350deg-90-L1"],
+                #rp=tt.rp,
+                tni=[0],
+                scaling_factor=1,
+                frequency_scaling_factor=1
+            )
 
+            mcas.asc(
+                name='MWGate',
+                lengthmus=0.256,
+                gateMW=True
+            )
+
+            mcas.asc(
+                name='chrestenson',
+                pd2g1={"type": "robust",
+                    "frequencies": [trans["L"+trans_idx], trans["C"+trans_idx], trans["R"+trans_idx]],
+                    "wavefile": wf,
+                    "phases": [0,0,0]
+                },
+                gateMW = True
+            )
+            
+            sna.ssr(mcas = mcas, queue=self.queue, frequencies=[3000], wait_dur=0.0, robust=False,
+                nuc='offres', mixer_deg=-90, eom_ampl=0.0, step_idx=0, laser_dur=E.round_length_mus_to_16_multiple_ps(_I_['t_read']))
+            
         self.queue._gated_counter.set_n_values(mcas, self.number_of_simultaneous_measurements)
 
         return mcas
@@ -47,9 +75,6 @@ def ret_ret_mcas(pdc):
 def settings(pdc={}):
     ana_seq=[
         ['result', '>', 1, 1, 0, 1],
-        ['result', '>', 1, 1, 0, 1],
-        # ['init', '>', 1, 1, 0, 1],
-        # ['init', '>', 5, 1, 0, 1],
     ]
         # In difference mode, the raw count totals from these two result steps are subtracted (step 0 - step 1).
     sch.settings(
@@ -79,7 +104,7 @@ def settings(pdc={}):
     nuclear.do_repump = False
 
     nuclear.ple_refocus_interval = 200
-    nuclear.confocal_refocus_interval = 200  # seconds
+    nuclear.confocal_refocus_interval = 1200  # seconds
     nuclear.odmr_refocus_interval= 1800
 
     #rabi refocus ?
@@ -89,14 +114,14 @@ def settings(pdc={}):
 
     nuclear.parameters = OrderedDict( 
         (
-            ('sweeps', range(10)),
+            ('sweeps', range(100)),
             ('t_read',[0.256]),
-            ('dur',[1.024, 1.024*1.7]),
-            ('amp',[1.0]),
-            ('freq', np.arange(1,150,0.15)),
+            ('trans_idx',["2"]),
+            ('wavefile',['D:/Data/WaveFiles/Irene/test_WaveFile.txt']),
+
         )
     )
-    nuclear.number_of_simultaneous_measurements = 10 # len(nuclear.parameters['mw_freq']//4)
+    nuclear.number_of_simultaneous_measurements = 1#len(nuclear.parameters['freq'])
 
 def run_fun(abort, **kwargs):
     print(1,' Nuclear started!!!')

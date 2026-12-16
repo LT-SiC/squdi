@@ -19,7 +19,7 @@ from qudi.logic.odmr.pulsed_ODMR_default_values_and_widget_functions import (
     pulsed_ODMR_default_values_and_widget_functions as pulsed_default,
 )
 import qudi.logic.mcas.elements as E
-import notebooks.UserScripts.helpers.snippets_awg as sna
+import qudi.notebooks.UserScripts.helpers.snippets_awg as sna
 from qudi.util.plot_style import plot_style
 
 logger = logging.getLogger(__name__)
@@ -31,10 +31,10 @@ class ODMRLogic_holder(LogicBase):
         name="ple_logic", interface="LaserScannerLogic", optional=True
     )
 
-    CHANNEL_APD0 = 0
-    CHANNEL_APD1 = 1
-    CHANNEL_DETECT = 2
-    CHANNEL_SEQUENCE = 3
+    # CHANNEL_APD0 = 1
+    # CHANNEL_APD1 = 2
+    # CHANNEL_DETECT = 2
+    # CHANNEL_SEQUENCE = 3
     
 
     # time_tagger = counter_device().createTimeTagger()
@@ -810,7 +810,7 @@ class pulsedODMRLogic(pulsed_default):
         self.starting_time=0
         self.pulsed_update_after_stop = False
         self.refocusing=False
-        self.do_refocus_ple=True
+        self.do_refocus_ple=False
 
 
         self._refocus_timer = RepeatedTimer(60 * 6, self.refocus_ple)

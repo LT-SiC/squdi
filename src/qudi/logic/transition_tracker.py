@@ -718,7 +718,7 @@ class RabiParametersSingle(object):
     def __init__(self, rp, tni=None, **kwargs):
         self.rp = rp #rabi parameters
         self.is_valid_input(**kwargs)
-        self.set_statics(tni=tni, **kwargs)
+        self.set_statics(tni=tni, **kwargs) # transition_number index
 
     def set_statics(self, tni=None, round_to_full_sample=True, **kwargs):
         key, val = list(kwargs.items())[0]
@@ -2955,6 +2955,7 @@ class TransitionTracker(LogicBase):
             name = "{}_ou{:.0f}deg{}".format(name, 1000*self._awg.mcas_dict.awgs['2g'].ch[1].output_amplitude,
                                              kwargs['mixer_deg'])
             del kwargs['mixer_deg']
+        print("Returning Javids quickfix instead of intented code.")
         return RabiParametersSingle(rp=self.rabi_parameters[name], tni=tni, **kwargs)
 
     def rp(self, name, **kwargs):

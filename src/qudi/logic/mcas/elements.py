@@ -228,8 +228,8 @@ class WaveFile(Base):
                  scaling_factor=None, part=None, frequency_scaling_factor=None, **kwargs):
         super(WaveFile, self).__init__(**kwargs)
         self.set_part(part)
-        self.set_rp(rp)
-        self.set_tni(tni)
+        self.set_rp(rp) # rabi parameters
+        self.set_tni(tni) # transition_number (index)
         self.set_scaling_factor(scaling_factor)
         self.set_frequency_scaling_factor(frequency_scaling_factor)
         self.read_filedata(filepath=filepath, filedata=filedata)

@@ -23,11 +23,12 @@ from .elements import __BLM__
 def _default_marker_alias():
     # marker name: [awg, channel, marker type on that awg, ps output channel (ps only, else None)]
     return {
-        'gateAWG': ['2g', 1, 'smpl', None],
-        'gate': ['2g', 1, 'smpl', None],
-        'gateMW': ['2g', 2, 'smpl', None],
-        'memory': ['2g', 2, 'sync', None],
-        'closeRF': ['ps', 1, 'closeRF', '0'],
+        'gateAWG': ['2g', 1, 'smpl', None], # connected to TT ch5. The keyword gateAWG is not used anymore
+        'gate': ['2g', 1, 'smpl', None], # connected to TT ch5
+        'gateMW': ['2g', 2, 'smpl', None], # connected to MW switch
+        #'': ['2g', 1, 'sync', None], # connected to PS TRIG
+        'memory': ['2g', 2, 'sync', None], # connected to TT ch8
+        'closeRF': ['ps', 1, 'closeRF', '0'], 
         'A2': ['ps', 1, 'A2', '1'],
         'repump': ['ps', 1, 'repump', '2'],
         'laser': ['ps', 1, 'laser', '3'],  # opens second AOM
@@ -36,6 +37,14 @@ def _default_marker_alias():
         'shutter': ['ps', 1, 'shutter', '6'],  # optical shutter
         'gateRF': ['ps', 1, 'gateRF', '7'],
     }
+# TT 1: empty
+# TT 2: detector
+# TT 3: detector (currently not connected to SNSPD)
+# TT 4: Nidaq
+# TT 5: AWG Smpl Mrk Out 1
+# TT 6: empty
+# TT 7: empty
+# TT 8: Sync Mrk Out 2
 
 
 class McasSettings:
