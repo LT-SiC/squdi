@@ -25,14 +25,13 @@ def ret_ret_mcas(pdc):
     def ret_mcas(self, current_iterator_df, sequence_name = None):        
         sequence_name = 'NuclearOps' if sequence_name is None else sequence_name
         mcas = MultiChSeq(name=sequence_name, ch_dict={'2g': [1, 2], 'ps': [1]})
-        trans = {}
+        
         for idx, _I_ in current_iterator_df.iterrows():
             mcas.start_new_segment(name='pulsed')
             mcas.asc(length_mus=E.round_length_mus_to_16_multiple_ps(1), repump = True, name='repump')
-            mcas.asc(length_mus=E.round_length_mus_to_16_multiple_ps(10), name='Decay') # to prevent to much heating
+            mcas.asc(length_mus=E.round_length_mus_to_16_multiple_ps(5), name='Decay') # to prevent to much heating
             mcas.asc(length_mus=E.round_length_mus_to_16_multiple_ps(0.256), gateMW = True, name='gateMW')
-            #pd2g1 = {'frequencies': np.array([5810.7, 5814.5])-140,
-            pd2g1 = {'frequencies': np.array([5810.7])-140,
+            pd2g1 = {'frequencies':[_I_['mw_freq']],
                      'type': 'sine', 
                      'amplitudes': [_I_['amp']],
                      'phases': [0],
@@ -115,15 +114,15 @@ def settings(pdc={}):
     nuclear.parameters = OrderedDict( 
         (
             ('sweeps', range(500)),
-            ('t_read', [0.256]),
-            ('dur',[0.22]),
-            #('dur',np.arange(0,0.8,0.032)),
-            ('amp',[0.95/2,0.]),
-            #('mw_freq', np.array([5010.7, 5014.5])-140),
-            ('mw_freq', np.arange(5805.7, 5819.5,0.4)-140),
+            ('t_read', np.arange(0,1,0.064)),
+            #('t_read', [0.256]),
+            ('dur',[0.33/1.5]),
+            ('amp',[0.6*1.5,0.]),
+            #('mw_freq', np.arange(5808,5817,0.1)),
+            ('mw_freq', [5814.8]),
         )
     )
-    nuclear.number_of_simultaneous_measurements =len(nuclear.parameters['mw_freq'])
+    nuclear.number_of_simultaneous_measurements =len(nuclear.parameters['t_read'])*len(nuclear.parameters['amp'])
 
 def run_fun(abort, **kwargs):
     print(1,' Nuclear started!!!')

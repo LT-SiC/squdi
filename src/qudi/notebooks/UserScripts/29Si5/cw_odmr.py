@@ -28,7 +28,7 @@ def ret_ret_mcas(pdc):
         trans = {}
         for idx, _I_ in current_iterator_df.iterrows():
             mcas.start_new_segment(name='ODMR')
-            mcas.asc(length_mus=20) # to reduce heat
+            mcas.asc(length_mus=1) # to reduce heat
             sna.ssr(mcas = mcas,
                     queue=self.queue,
                     nuc='cw_odmr',
@@ -40,18 +40,18 @@ def ret_ret_mcas(pdc):
                     eom_ampl=0.0,
                     step_idx=0,
                     laser_dur=E.round_length_mus_to_x_multiple_ps(_I_['t_read']))
-            # mcas.asc(length_mus=1) # to reduce heat
-            # sna.ssr(mcas = mcas,
-            #         queue=self.queue,
-            #         nuc='cw_odmr',
-            #         frequencies=[_I_['freq']+_I_['add_freq']],
-            #         amplitudes=[0.],
-            #         wait_dur=0.0,
-            #         robust=False,
-            #         mixer_deg=-90,
-            #         eom_ampl=0.0,
-            #         step_idx=0,
-            #         laser_dur=E.round_length_mus_to_x_multiple_ps(_I_['t_read']))
+            mcas.asc(length_mus=1) # to reduce heat
+            sna.ssr(mcas = mcas,
+                    queue=self.queue,
+                    nuc='cw_odmr',
+                    frequencies=[_I_['freq']+_I_['add_freq']],
+                    amplitudes=[0.],
+                    wait_dur=0.0,
+                    robust=False,
+                    mixer_deg=-90,
+                    eom_ampl=0.0,
+                    step_idx=0,
+                    laser_dur=E.round_length_mus_to_x_multiple_ps(_I_['t_read']))
 
         self.queue._gated_counter.set_n_values(mcas, self.number_of_simultaneous_measurements)
 
@@ -61,7 +61,7 @@ def ret_ret_mcas(pdc):
 def settings(pdc={}):
     ana_seq=[
         ['result', '>', 1, 1, 0, 1],
-        #['result', '>', 1, 1, 0, 1],
+        ['result', '>', 1, 1, 0, 1],
         # ['init', '>', 1, 1, 0, 1],
         # ['init', '>', 5, 1, 0, 1],
     ]
@@ -80,7 +80,7 @@ def settings(pdc={}):
         meas_code=meas_code
     )
 
-    nuclear.analyze_type = 'average'
+    nuclear.analyze_type = 'difference'
     nuclear.save_smartly = False
     #PLE refocus
     nuclear.do_ple_refocusA1 = False #not used 
@@ -109,18 +109,18 @@ def settings(pdc={}):
     nuclear.parameters = OrderedDict( 
         (
             ('sweeps', range(500)),
-            ('t_read',[5]),
-            ('amps',[0.6,0.4]),
-            ('add_freq',[0.,-140]),
-            ('freq', np.arange(5800,5825,0.5)),
+            ('t_read',[20]),
+            ('amps',[0.6]),
+            ('add_freq',[-140,0,140]),
+            ('freq', np.arange(5800,5825,0.3)),
         )
     )
-    nuclear.number_of_simultaneous_measurements =  len(nuclear.parameters['freq'])
+    nuclear.number_of_simultaneous_measurements = len(nuclear.parameters['freq'])
 
 def run_fun(abort, **kwargs):
     print(1,' Nuclear started!!!')
     nuclear.queue = kwargs['queue']
-    nuclear.queue._gated_counter.readout_duration = 60*1e6
+    nuclear.queue._gated_counter.readout_duration = 30*1e6
     nuclear.pld.fit_function='lorentz'
     nuclear.hashed = False
     nuclear.debug_mode = False

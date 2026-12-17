@@ -31,17 +31,28 @@ def ret_ret_mcas(pdc):
 
             mcas.asc(length_mus=E.round_length_mus_to_16_multiple_ps(1.024), repump = True)
             mcas.asc(length_mus=E.round_length_mus_to_16_multiple_ps(1.024*5))
+            mcas.asc(length_mus=E.round_length_mus_to_16_multiple_ps(0.256), gateMW = True)
             mcas.asc(length_mus=E.round_length_mus_to_x_multiple_ps(_I_['dur']),
                      name='MWPulse',
                      pd2g1 = {"type":"sine",
                               "frequencies":[_I_['freq']],
-                              "amplitudes":[_I_['amp']]
-                              }
-                    )
+                              "amplitudes":[_I_['amp']],
+                              "phases": [0]
+                              },
+                    gateMW = True)
             sna.ssr(mcas = mcas, queue=self.queue, frequencies=[3000], wait_dur=0.0, robust=False,
                 nuc='offres', mixer_deg=-90, eom_ampl=0.0, step_idx=0, laser_dur=E.round_length_mus_to_16_multiple_ps(_I_['t_read']))
             mcas.asc(length_mus=E.round_length_mus_to_16_multiple_ps(1.024), repump = True)
             mcas.asc(length_mus=E.round_length_mus_to_16_multiple_ps(1.024*5))
+            mcas.asc(length_mus=E.round_length_mus_to_16_multiple_ps(0.256), gateMW = True)
+            mcas.asc(length_mus=E.round_length_mus_to_x_multiple_ps(_I_['dur']),
+                     name='MWPulse',
+                     pd2g1 = {"type":"sine",
+                              "frequencies":[_I_['freq']],
+                              "amplitudes":[0.],
+                              "phases": [0]
+                              },
+                    gateMW = True)
             sna.ssr(mcas = mcas, queue=self.queue, frequencies=[3000], wait_dur=0.0, robust=False,
                 nuc='offres', mixer_deg=-90, eom_ampl=0.0, step_idx=1, laser_dur=E.round_length_mus_to_16_multiple_ps(_I_['t_read']))
 
@@ -97,14 +108,13 @@ def settings(pdc={}):
         (
             ('sweeps', range(100)),
             ('t_read',[0.256]),
-            ('dur',[0.11*2]),
-            #('dur',np.arange(0,1,0.032)),
-            ('amp',[1.0/2]),
-            ('freq', np.arange(5805,5820,0.5)-140),
-            #('freq', [5810.7]),
+            #('dur',[0.11*2]),
+            ('dur',np.arange(0,.8,0.032)),
+            ('amp',[0.95]),
+            ('freq', [5814.8]),
         )
     )
-    nuclear.number_of_simultaneous_measurements = len(nuclear.parameters['freq'])
+    nuclear.number_of_simultaneous_measurements = len(nuclear.parameters['freq'])*len(nuclear.parameters['dur'])
 
 def run_fun(abort, **kwargs):
     print(1,' Nuclear started!!!')
