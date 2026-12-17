@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Single-qubit GRAPE Workbench</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div class="brand">
+    <h1>Single-qubit GRAPE <em>Workbench</em></h1>
+    <p>Transition-selective electron and nuclear pulses for an explicitly selected spin register.</p>
+    <p><a href="index.html">← DDRF workbench</a></p>
+  </div>
+</header>
+<div class="app">
+<aside class="rail" aria-label="Controls">
+  <section class="box">
+    <h2>Platform</h2>
+    <div class="fields">
+      <label class="f full">Preset
+        <select id="preset">
+          <option value="nv">NV · ¹³C register</option>
+          <option value="nvc">NV · crowded pair</option>
+          <option value="v2">V2 · illustrative ²⁹Si</option>
+          <option value="kuna">V2 · Kuna et al. (27 spins)</option>
+        </select>
+      </label>
+      <label class="f">B field <span class="u">mT</span><input id="B" type="number" step="0.1"></label>
+      <label class="f">Zero-field splitting D <span class="u">MHz</span><input id="D" type="number" step="0.1"></label>
+      <label class="f full">Electron qubit <span class="u">m_s pair |0⟩ / |1⟩</span><select id="ms"></select></label>
+    </div>
+    <p class="hint">D and the field must match the calibrated device; defaults are illustrative.</p>
+  </section>
+  <section class="box">
+    <h2>Spins <button class="link" id="addSpin" type="button">+ Add spin</button></h2>
+    <div class="tbl-wrap"><table class="spins" id="spinTbl">
+      <thead><tr><th>Include</th><th>Name</th><th>Isotope</th><th>A∥ kHz</th><th>A⊥ kHz</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+    <p class="hint" id="spinWarning"></p>
+  </section>
+  <section class="box">
+    <h2>Single-qubit skeleton</h2>
+    <div class="fields">
+      <label class="f full">Target <select id="target"></select></label>
+      <label class="f">Nuclear transition in electron state <select id="branch"><option value="0">|0⟩</option><option value="1">|1⟩</option></select></label>
+      <label class="f">Condition on spin <select id="condition"></select></label>
+      <label class="f">Conditioned nuclear state <select id="conditionState"><option value="0">↑</option><option value="1">↓</option></select></label>
+      <label class="f">Rotation θ <span class="u">deg</span><input id="theta" type="number" min="1" max="180" value="90"></label>
+      <label class="f">Slices per pulse <input id="M" type="number" min="1" max="64" value="4"></label>
+      <label class="f">Reference duration <span class="u">µs</span><input id="duration" type="number" min="0.0001" step="0.1" value="100"></label>
+      <label class="chk full"><input id="zeroArea" type="checkbox"><div>Zero-area drive<span>Each slice spans an integer number of carrier periods; timing is rounded upward.</span></div></label>
+    </div>
+    <p class="hint">The selected transition rotates; other transitions remain unchanged in the drift interaction frame. ↑/↓ label the eigenstates adiabatically associated with nuclear z states.</p>
+  </section>
+  <section class="box">
+    <h2>Maximum Rabi frequency</h2>
+    <label class="f">Ω / 2π <span class="u">kHz, bare drive amplitude</span><input id="Omax" type="number" min="0.001" step="0.1" value="3"></label>
+  </section>
+  <section class="box">
+    <h2>GRAPE</h2>
+    <div class="fields">
+      <label class="f">Focus <select id="focus"><option value="shortest">Shortest duration meeting target</option><option value="fidelity">Maximum fidelity</option></select></label>
+      <label class="f">Target ensemble fidelity <input id="fidelityTarget" type="number" min="0" max="1" step="0.0001" value="0.999"></label>
+      <label class="f">Minimum duration <span class="u">µs</span><input id="minDuration" type="number" min="0.0001" step="0.1" value="100"></label>
+      <label class="f">Maximum duration <span class="u">µs</span><input id="maxDuration" type="number" min="0.0001" step="0.1" value="400"></label>
+      <label class="f">Duration candidates <input id="durationSteps" type="number" min="1" max="30" value="4"></label>
+      <label class="f">Optimiser <select id="method"><option value="lbfgs">L-BFGS</option><option value="adam">Adam</option></select></label>
+      <label class="f">Bystander priority λ <span class="u">0 = plain gate fidelity</span><input id="lam" type="number" min="0" step="0.5" value="0"></label>
+      <label class="f">Iterations per duration <input id="iters" type="number" min="1" max="1000" value="50"></label>
+      <label class="f">Step size <span class="u">Adam only</span><input id="lr" type="number" min="0.000001" step="0.005" value="0.02"></label>
+      <label class="f">Maximum fine step <span class="u">ns, nuclear drive</span><input id="dt" type="number" min="0.001" value="200"></label>
+      <label class="f">Robust: amplitude ± <span class="u">%</span><input id="ampPct" type="number" min="0" max="99" value="3"></label>
+      <label class="f">Robust: detuning ± <span class="u">kHz</span><input id="detK" type="number" min="0" step="0.1" value="1"></label>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button id="preview" type="button">Evaluate reference</button>
+      <button class="primary" id="run" type="button">Run GRAPE</button>
+      <button id="stop" type="button" disabled>Stop</button>
+    </div>
+    <div class="progress"><i id="progress"></i></div>
+    <p class="status" id="status" role="status" aria-live="polite"></p>
+    <button id="copy" type="button" disabled>Copy optimized pulse CSV</button>
+    <textarea id="csv" readonly hidden style="width:100%;height:100px;margin-top:8px"></textarea>
+    <label class="f" style="margin-top:12px">WaveFile name <span class="u">.dat</span><input id="waveName" value="single_qubit_grape" type="text"></label>
+    <div class="row" style="margin-top:6px"><button id="exportWave" type="button" disabled>Save GRAPE WaveFile</button></div>
+    <p class="status" id="waveStatus" role="status" aria-live="polite"></p>
+    <p class="hint">Requires AWG-grid-aligned slices and the calibration for the selected transition. Verify carrier, phase convention and output limits before hardware use.</p>
+  </section>
+</aside>
+<main class="main">
+  <div class="kpis">
+    <div class="box kpi"><div class="k">Plain gate F</div><div class="v" id="plainF">—</div><div class="s" id="plainEns"></div></div>
+    <div class="box kpi"><div class="k">GRAPE gate F</div><div class="v" id="grapeF">—</div><div class="s" id="grapeEns"></div></div>
+    <div class="box kpi"><div class="k">Gate time</div><div class="v" id="time">—</div></div>
+    <div class="box kpi"><div class="k">Peak Rabi Ω/2π</div><div class="v" id="rabi">—</div></div>
+    <div class="box kpi"><div class="k">Carrier</div><div class="v" id="carrier">—</div></div>
+  </div>
+  <section class="box panel">
+    <h3>Pulse waveform</h3>
+    <p class="hint">Solid blue: GRAPE; dashed grey: reference. Detuning is zero within each slice: phase changes are instantaneous I/Q phase steps, not a detuning waveform.</p>
+    <div class="grid2">
+      <div><p class="gtitle">Rabi amplitude · kHz</p><div class="cv"><canvas id="amplitude"></canvas></div></div>
+      <div><p class="gtitle">Phase · rad</p><div class="cv"><canvas id="phase"></canvas></div></div>
+      <div><p class="gtitle">Detuning · kHz</p><div class="cv"><canvas id="detuning"></canvas></div></div>
+      <div><p class="gtitle">Ensemble fidelity by iteration</p><div class="cv"><canvas id="history"></canvas></div></div>
+    </div>
+  </section>
+  <section class="box panel">
+    <h3>Model and interpretation</h3>
+    <p>The configured register is simulated jointly with every NV (S=1) or V2 (S=3/2) electron level. The drift uses the DDRF secular hyperfine model, without nuclear–nuclear coupling. Electron driving uses the rotating-wave approximation; nuclear RF is integrated with at least 16 steps per carrier period. Full hyperfine tensors, RF coupling to the electron, MW coupling to nuclei, and omitted spins are not modeled.</p>
+    <p>F is full-register entanglement fidelity in the nominal drift interaction frame, including leakage to other electron levels. The drift includes conditional hyperfine evolution; the displayed fidelity assumes that evolution is tracked or corrected. Ensemble mean and worst sampled fidelity use the Cartesian product of nominal and ± amplitude and detuning offsets. Detuning is a quasistatic electron or common nuclear Zeeman shift. Duration search reports the best of the sampled candidates, not a global optimum.</p>
+    <p>Bystander priority adds λ times the sum of log reduced-channel fidelities of the residual gate for each non-target spin. The displayed F remains the unweighted full-register fidelity.</p>
+    <p>These are simulated controls, not calibrated hardware instructions. Check convergence versus fine step and validate carrier, drive calibration and timing before use.</p>
+  </section>
+</main>
+</div>
+</div>
+<script src="single-qubit.js"></script>
+</body>
+</html>

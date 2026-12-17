@@ -51,7 +51,7 @@ def ret_ret_mcas(pdc):
             append_ddrf_grape(
                 mcas = mcas,
                 filepath = _I_['wavefile'],
-                rp = rf_rp, 
+                rf_rp = rf_rp, 
                 # mw duration is already fixed by the waveform file
                 # number of pi pulses is also fixed by waveform
                 mw_frequency = trans[transition],

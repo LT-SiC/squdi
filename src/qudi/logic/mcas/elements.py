@@ -260,7 +260,7 @@ class WaveFile(Base):
         if (filepath is not None) ^ (filedata is not None):
             if filepath is not None:
                 self._filepath = filepath
-                filedata = np.loadtxt(self.filepath)
+                filedata = np.loadtxt(self.filepath, ndmin=2)
             self.process_filedata(filedata)
         else:
             raise Exception("Error!")

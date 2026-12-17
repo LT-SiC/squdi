@@ -24,10 +24,11 @@ from urllib.parse import urlsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if __package__:
-    from . import workbench as wb, wave_export
+    from . import workbench as wb, wave_export, single_qubit
 else:
     import workbench as wb
     import wave_export
+    import single_qubit
 
 WEB_DIR = os.path.join(HERE, "web")
 PORT = int(os.environ.get("PORT", "8000"))
@@ -78,6 +79,8 @@ def start_job(kind, body, jobs):
         fn = lambda job: wb.scan(S, float(body["a"]), float(body["b"]), job)
     elif kind == "circuit":
         fn = lambda job: wb.circuit_run(S, body["C"], body.get("gates"), body["which"], job)
+    elif kind == "single_qubit":
+        fn = lambda job: single_qubit.optimize(S, job)
     else:
         raise ValueError("unknown job " + kind)
     job = Job(fn)
@@ -92,6 +95,8 @@ def start_job(kind, body, jobs):
 
 API = {
     "preset": lambda b: wb.load_preset(b["key"], b.get("prev") or {}),
+    "single_preset": lambda b: single_qubit.preset(b["key"]),
+    "single_preview": lambda b: single_qubit.preview(b["S"]),
     "workbench": lambda b: wb.workbench(b["S"], b.get("grape")),
     "trajectory": lambda b: wb.trajectory(b["S"], b.get("grape"), int(b["n"])),
     "bench": lambda b: wb.bench(b["S"], b.get("grape"), int(b["n"]), b["mode"], b["pulse"]),
@@ -173,6 +178,11 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(start_job(body["kind"], body, self.server.jobs))
             if parts == ["api", "export_wave"]:
                 path = wave_export.save_wave_file(
+                    self.server.export_directory, body["filename"], body["S"], body.get("grape")
+                )
+                return self.send_json({"path": str(path)})
+            if parts == ["api", "single_export_wave"]:
+                path = wave_export.save_single_wave_file(
                     self.server.export_directory, body["filename"], body["S"], body.get("grape")
                 )
                 return self.send_json({"path": str(path)})
