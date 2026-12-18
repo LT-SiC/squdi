@@ -23,6 +23,7 @@ __SSR_REPETITIONS__ = {'14n+1': 1500, '14n-1': 1500, '14n': 1500, '14n0': 1200, 
                        'charge_state':1,'charge_state_A1_aom_Ex':1,
                        'charge_state_ExMW':1,
                        'cw_odmr': 1,
+                       'cw_odmr_rf': 1,
                        'offres': 1,
                        'ple_A2': 1,
                        'ple_A1': 1,
@@ -71,7 +72,7 @@ __LASER_DUR_DICT__ = {'14n+1': .175,
                         'Ex_pi_readout' : 481/12.0e3 # (Len in samples / sampling rate)
                       } # us
 __PERIODS__ = {'14n+1': 1.6, '14n-1': 1.6, '29Si8_A2':1.0, '13c5000_A2':1.0, '14n': 1.6,  '14n0': 1.6, '13c414': 6.0, '13c90': 20., 'charge_state': 0.0,'charge_state_A1_aom_Ex': 0.0,
-               'charge_state_ExMW': 0.0, 'cw_odmr': 0.0, 'offres': 0.0, 'ple_A2': 0.0,'ple_A1': 0.0,'offres_delay': 0.0,'ple_A2_delay': 0.0,'ple_A1_delay': 0.0,'Ex_pi_readout':0.0,'Ex_pi_readout_6ns':0.0,'Ex_ampl_sweep_SSR' :0.0,
+               'charge_state_ExMW': 0.0, 'cw_odmr': 0.0, 'cw_odmr_rf': 0.0, 'offres': 0.0, 'ple_A2': 0.0,'ple_A1': 0.0,'offres_delay': 0.0,'ple_A2_delay': 0.0,'ple_A1_delay': 0.0,'Ex_pi_readout':0.0,'Ex_pi_readout_6ns':0.0,'Ex_ampl_sweep_SSR' :0.0,
                'Ex_ampl_sweep_SSR_6ns' :0.0, 'Ex_pi_readout_10ns':0.0,'opt_mw_delays_calibration':0.0,
                'opt_mw_delays_calibration2':0.0,'2_opt_mw_delays_calibration':0.0,'Ex_RO':0.0,
                '2opt_withMW_pi':0.0,'entanglement':0.0,'entanglement_for_tests':0.0,'HOM':0.0}
@@ -834,6 +835,19 @@ class SSR(object):
                         pd2g1 = {'frequencies': [d[1][2]['frequencies'][idx]], 'type': 'sine', 
                                 'amplitudes': [d[1][2]['amplitudes'][idx]], 'length_mus': self.laser_dur}
                         self.mcas.asc(pd2g1=pd2g1,gateMW=True, repump=True, name='MW', **aa)
+                    self.mcas.asc(length_mus=__TT_TRIGGER_LENGTH__, memory=True,name = 'memory')
+                    
+            elif ('nuc' in self.kwargs.keys()) and (self.kwargs['nuc'] in [
+                        'cw_odmr_rf'
+                        ]):
+                for alt_step in range(self.number_of_alternating_steps):
+                    d = self.pd2g_dict(alt_step)
+                    self.mcas.asc(length_mus=__TT_TRIGGER_LENGTH__, gate=True, name='gate1')  # Gated counter
+                    for idx,freq in enumerate(d[1][2]['frequencies']): #d[1][2] means awg, ch2?
+                        print("compileMW in snippets_awg")
+                        pd2g2 = {'frequencies': [d[1][2]['frequencies'][idx]], 'type': 'sine', 
+                                'amplitudes': [d[1][2]['amplitudes'][idx]], 'length_mus': self.laser_dur}
+                        self.mcas.asc(pd2g2=pd2g2,gateRF=True, repump=True, name='RF', **aa)
                     self.mcas.asc(length_mus=__TT_TRIGGER_LENGTH__, memory=True,name = 'memory')
                     
                     

@@ -61,6 +61,7 @@ def ret_ret_mcas(pdc):
                     tt.rabi_parameters[f"e_rabi_ou350deg-90-{t}{trans_idx}"]
                     for t in ("L", "C", "R")
                 ]),
+                #tni=[0],
                 tni=[0, 1, 2],
                 scaling_factor=1,
                 frequency_scaling_factor=1
@@ -75,9 +76,10 @@ def ret_ret_mcas(pdc):
             mcas.asc(
                 name='chrestenson',
                 pd2g1={"type": "robust",
-                    "frequencies": [trans["L"+trans_idx], trans["C"+trans_idx], trans["R"+trans_idx]],
+                    "frequencies": [567,560,553],
+                    #frequencies": [trans["L"+trans_idx], trans["C"+trans_idx], trans["R"+trans_idx]],
                     "wave_file": wf,
-                    "phases": [0,0,0]
+                    "phases": [0,0,0] 
                 },
                 gateMW = True
             )
@@ -134,7 +136,9 @@ def settings(pdc={}):
             ('sweeps', range(100)),
             ('t_read',[0.256]),
             ('trans_idx',["2"]),
-            ('wavefile',['C:\\Users\\ehess\\OneDrive\\Dokumente\\WaveFiles\\Irene\\test_WaveFile.txt']),
+            #('wavefile',[r"C:\src\squdi\src\qudi\logic\ddrf_grape\test_WaveFile.txt"]),
+            ('wavefile',[r"C:\src\squdi\src\qudi\logic\ddrf_grape\Chrestenson_WaveFile.txt"]),
+            #('wavefile',[r"C:\src\squdi\src\qudi\logic\ddrf_grape\single_transitions\test_WaveFile23.txt"]),
 
         )
     )

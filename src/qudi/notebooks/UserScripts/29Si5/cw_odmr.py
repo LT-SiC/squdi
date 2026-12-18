@@ -31,7 +31,7 @@ def ret_ret_mcas(pdc):
             mcas.asc(length_mus=1) # to reduce heat
             sna.ssr(mcas = mcas,
                     queue=self.queue,
-                    nuc='cw_odmr',
+                    nuc='cw_odmr_rf',
                     frequencies=[_I_['freq']+_I_['add_freq']],
                     amplitudes=[_I_['amps']],
                     wait_dur=0.0,
@@ -43,7 +43,7 @@ def ret_ret_mcas(pdc):
             mcas.asc(length_mus=1) # to reduce heat
             sna.ssr(mcas = mcas,
                     queue=self.queue,
-                    nuc='cw_odmr',
+                    nuc='cw_odmr_rf',
                     frequencies=[_I_['freq']+_I_['add_freq']],
                     amplitudes=[0.],
                     wait_dur=0.0,
@@ -112,10 +112,10 @@ def settings(pdc={}):
             ('t_read',[20]),
             ('amps',[0.6]),
             ('add_freq',[-140,0,140]),
-            ('freq', np.arange(5800,5825,0.3)),
+            ('freq', np.arange(580,582,0.3)),
         )
     )
-    nuclear.number_of_simultaneous_measurements = len(nuclear.parameters['freq'])
+    nuclear.number_of_simultaneous_measurements = 1#len(nuclear.parameters['freq'])
 
 def run_fun(abort, **kwargs):
     print(1,' Nuclear started!!!')
